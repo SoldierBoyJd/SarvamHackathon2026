@@ -1,0 +1,46 @@
+:where(button:not(:disabled)) { cursor: pointer; }
+
+.room-shell .shell-main {
+  position: relative;
+  padding: calc(var(--bar-height) + 1rem) 0 3rem;
+}
+.room-transition > div:not(.memories-room) h2.font-display {
+  font-size: clamp(1.5rem, 2vw, 2rem);
+  font-weight: 400;
+  line-height: 1.15;
+}
+.room-transition .chat-layout {
+  height: calc(100dvh - var(--bar-height) - 3rem);
+  box-shadow: 0 18px 65px #16082a55;
+}
+.room-transition .chat-layout h1 { font-size: 2.4rem; line-height: 1.1; }
+.room-transition > div .chat-layout header h2.font-display { font-size: 1.45rem; }
+.room-transition .chat-layout :is(input, section, header > div) { min-width: 0; }
+.chat-layout section { min-height: 0; }
+.chat-layout header { gap: 10px; }
+.chat-layout p { overflow-wrap: anywhere; }
+.chat-layout * { scrollbar-color: #d9c7ff80 transparent; scrollbar-width: thin; }
+.room-shell .shell-main:has(.chat-layout) { padding-bottom: 0; }
+.room-transition .heirloom-book { margin-bottom: clamp(36px, 6vh, 72px); }
+.memory-page-controls { position: relative; z-index: 1; }
+.room-transition > .animate-calm-enter { animation: none; }
+.room-transition:has([role='dialog']) { animation: none; }
+.room-transition [role='dialog'] > div { max-height: calc(100dvh - 2rem); overflow-y: auto; }
+html:has(.room-transition [role='dialog']) { overflow: hidden; }
+
+@media (min-width: 761px) and (max-width: 1360px) {
+  .room-shell .floating-nav { display: none; }
+}
+@media (max-width: 760px) {
+  .room-shell .shell-main {
+    padding: max(1rem,env(safe-area-inset-top)) 0 calc(6rem + env(safe-area-inset-bottom));
+  }
+  .room-transition .chat-layout {
+    height: calc(100dvh - max(1rem,env(safe-area-inset-top)) - 6.25rem - env(safe-area-inset-bottom));
+    border-radius: 20px;
+  }
+  .chat-layout header { padding-inline: .5rem; }
+  .chat-layout header > div:first-child { gap: .35rem; }
+  .room-transition input, .room-transition textarea, .menu-results input { font-size: 16px; }
+
+}

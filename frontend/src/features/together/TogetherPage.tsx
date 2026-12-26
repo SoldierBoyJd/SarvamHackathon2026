@@ -1,0 +1,230 @@
+import { RoomIntro } from '@/components/scene/RoomIntro';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { CalendarHeart, Check, MapPin, Plus, Cake, Sparkles, Users, X } from 'lucide-react';
+import { familyService } from '@/services/familyService';
+import { Button } from '@/components/ui/Button';
+import { useToastStore } from '@/components/feedback/Toast';
+import type { TogetherEvent } from '@/types/domain';
+
+export const TogetherPage: React.FC = () => {
+  const { pushToast } = useToastStore();
+  const { data: initialEvents = [] } = useQuery({
+    queryKey: ['together-events'],
+    queryFn: familyService.getTogetherEvents,
+  });
+
+  const [events, setEvents] = React.useState<TogetherEvent[]>([]);
+  const [modalOpen, setModalOpen] = React.useState(false);
+  const [title, setTitle] = React.useState('');
+  const [dateLabel, setDateLabel] = React.useState('');
+  const [locationOrMode, setLocationOrMode] = React.useState('Group Video Table');
+  const [notes, setNotes] = React.useState('');
+
+  React.useEffect(() => {
+    if (initialEvents.length > 0 && events.length === 0) {
+      setEvents(initialEvents);
+    }
+  }, [initialEvents, events.length]);
+
+  const toggleRsvp = (eventId: string) => {
+    setEvents((prev) =>
+      prev.map((evt) => {
+        if (evt.id !== eventId) return evt;
+        const nextRsvp = !evt.userRsvped;
+        return {
+          ...evt,
+          userRsvped: nextRsvp,
+          rsvpMemberIds: nextRsvp
+            ? [...evt.rsvpMemberIds, 'member-aarav']
+            : evt.rsvpMemberIds.filter((id) => id !== 'member-aarav'),
+        };
+      }),
+    );
+    pushToast('Updated your attendance.', 'success');
+  };
+
+  const handleAddEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !dateLabel.trim()) return;
+    const newEvt: TogetherEvent = {
+      id: `evt-${Date.now()}`,
+      title: title.trim(),
+      kind: 'gathering',
+      dateIso: '2027-01-20',
+      dateLabel: dateLabel.trim(),
+      daysAway: 26,
+      locationOrMode: locationOrMode.trim() || 'Family Video Call',
+      notes: notes.trim() || 'Family gathering.',
+      rsvpMemberIds: ['member-aarav'],
+      userRsvped: true,
+    };
+    setEvents((prev) => [newEvt, ...prev]);
+    setModalOpen(false);
+    setTitle('');
+    setDateLabel('');
+    setNotes('');
+    pushToast('Added to the shared family calendar.', 'success');
+  };
+
+  return (
+    <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
+      <RoomIntro caption="Shared family calendar" title={<em>Together</em>}
+        description="Birthdays, anniversaries and Sunday tea calls across time zones.">
+        <Button
+          variant="primary"
+          icon={<Plus className="h-4 w-4" />}
+          onClick={() => setModalOpen(true)}
+        >
+          Plan a Gathering
+        </Button>
+      </RoomIntro>
+
+      <div className="mt-8 space-y-5">
+        {events.map((evt) => (
+          <article
+            key={evt.id}
+            className="flex flex-col justify-between gap-5 rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/76 p-5 text-[var(--room-text)] shadow-[var(--shadow-elevated)] backdrop-blur-md sm:flex-row sm:items-center sm:p-6"
+          >
+            <div className="flex items-start gap-4">
+              <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-[var(--radius-md)] bg-[var(--room-accent)]/20 text-center">
+                {evt.kind === 'birthday' ? (
+                  <Cake className="h-5 w-5 text-[var(--room-accent)]" />
+                ) : evt.kind === 'anniversary' ? (
+                  <Sparkles className="h-5 w-5 text-[var(--room-accent)]" />
+                ) : (
+                  <CalendarHeart className="h-5 w-5 text-[#9FD1B9]" />
+                )}
+                <span className="mt-1 text-[10px] font-semibold text-[var(--room-muted)]">
+                  {evt.daysAway}d
+                </span>
+              </div>
+
+              <div>
+                <p className="text-xs font-medium text-[var(--room-accent)]">
+                  {evt.dateLabel}
+                </p>
+                <h2 className="font-display mt-0.5 text-xl font-medium text-[var(--room-text)]">
+                  {evt.title}
+                </h2>
+                <p className="mt-1 text-sm text-[var(--room-muted)]/85">{evt.notes}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-[var(--room-muted)]/70">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-[var(--room-accent)]" />
+                    {evt.locationOrMode}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Users className="h-3.5 w-3.5 text-[var(--room-accent)]" />
+                    {evt.rsvpMemberIds.length} joining
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="shrink-0">
+              <Button
+                variant={evt.userRsvped ? 'sage' : 'secondary'}
+                icon={evt.userRsvped ? <Check className="h-4 w-4" /> : undefined}
+                onClick={() => toggleRsvp(evt.id)}
+              >
+                {evt.userRsvped ? 'I’m Joining' : 'Count Me In'}
+              </Button>
+            </div>
+          </article>
+        ))}
+      </div>
+
+      {modalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Plan a family gathering"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+        >
+          <form
+            onSubmit={handleAddEvent}
+            className="w-full max-w-md rounded-[var(--radius-lg)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-elevated)]"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-2xl font-medium">Plan a Gathering</h2>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setModalOpen(false)}
+                className="rounded-full p-2 text-[var(--ink-muted)] hover:bg-[var(--bg-surface-warm)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="evt-title" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                  Event Name
+                </label>
+                <input
+                  id="evt-title"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Makar Sankranti Video Call"
+                  className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="evt-date" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                  Date & Time
+                </label>
+                <input
+                  id="evt-date"
+                  required
+                  value={dateLabel}
+                  onChange={(e) => setDateLabel(e.target.value)}
+                  placeholder="e.g. January 14 · 6:30 PM IST"
+                  className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="evt-loc" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                  Where
+                </label>
+                <input
+                  id="evt-loc"
+                  value={locationOrMode}
+                  onChange={(e) => setLocationOrMode(e.target.value)}
+                  className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="evt-notes" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                  Notes
+                </label>
+                <textarea
+                  id="evt-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional details…"
+                  className="mt-1 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] p-3 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary">
+                Add to Calendar
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
