@@ -1,17 +1,17 @@
-import { defineConfig } from "cf/config";
-
-export default defineConfig({
-  worker: {
-    name: "apnaa",
-    compatibilityDate: "2026-12-26",
-    assets: {
-      notFoundHandling: "single-page-application",
-    },
-    observability: {
-      enabled: true,
-      traces: {
-        enabled: true,
+export default {
+  workers: {
+    default: {
+      name: 'apnaa',
+      compatibilityDate: '2026-12-27',
+      entrypoint: './worker.ts',
+      assets: {
+        directory: './dist',
+        notFoundHandling: 'single-page-application',
+        runWorkerFirst: ['/api/v1/*'],
+      },
+      vars: {
+        BACKEND_URL: 'https://sarvamhackathon2026.onrender.com',
       },
     },
   },
-});
+};
