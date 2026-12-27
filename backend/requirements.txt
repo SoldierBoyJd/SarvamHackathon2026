@@ -11,4 +11,3 @@ cachetools>=6,<8
 redis>=5.2,<6
 argon2-cffi>=23.1,<26
 brotli>=1.1,<2
-pywebpush>=2.0,<3

@@ -16,7 +16,6 @@ from .core import DB, Input, cfg, check, now, sessions
 from .devices import bound
 from .messages import access, audience
 from .models import Call, CallSeat, Participant, User
-from .push import push_to_users
 from .rate import check_rate
 from .realtime import notify
 
@@ -184,24 +183,7 @@ async def start(body: Start, s: Auth, db: DB):
         )
         db.add(person)
         people[uid] = person
-    result = await announce(db, call, s, people)
-    # Push notification to callee devices that are not currently on the WebSocket.
-    caller_name = (await db.scalar(select(User.name).where(User.id == s.user_id))) or "Family member"
-    callee_ids = [uid for uid in people if uid != s.user_id]
-    if callee_ids:
-        asyncio.create_task(
-            push_to_users(
-                callee_ids,
-                {
-                    "type": "call",
-                    "title": caller_name + " is calling",
-                    "body": f"Incoming {call.mode} call",
-                    "tag": "incoming-call",
-                    "url": "/calls",
-                },
-            )
-        )
-    return result
+    return await announce(db, call, s, people)
 
 
 @router.get("/live")

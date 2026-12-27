@@ -151,46 +151,25 @@ export class ApiError extends Error {
   constructor(public readonly status: number, code: string) { super(code); }
 }
 
-// Retry once on 503 (Render cold-start). The Worker already retries 3×,
-// but a client-side retry adds resilience for WebSocket upgrades and other
-// paths that bypass the Worker retry loop.
 async function request<T>(
   path: string,
   body?: unknown,
   method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
 ): Promise<T> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const response = await fetch('/api/v1/' + path, {
-      credentials: 'include',
-      keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
-      ...(body === undefined && method === 'POST' ? {} : {
-        method,
-        headers: { 'Content-Type': 'application/json', 'X-Apnaa': '1' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      }),
-    });
-    // On 503/502 retry after a short back-off (Render waking up).
-    if ((response.status === 503 || response.status === 502) && attempt < 2) {
-      await new Promise(r => setTimeout(r, 2000 * (attempt + 1)));
-      continue;
-    }
-    if (!response.ok) {
-      const error = await response.json().catch(() => null);
-      throw new ApiError(response.status, error?.error ?? 'request_failed');
-    }
-    return response.json();
+  const response = await fetch('/api/v1/' + path, {
+    credentials: 'include',
+    keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
+    ...(body === undefined && method === 'POST' ? {} : {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Apnaa': '1' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new ApiError(response.status, error?.error ?? 'request_failed');
   }
-  throw new ApiError(503, 'backend_unavailable');
-}
-
-// Call once on app mount to wake Render's free-tier instance before the user
-// tries to do anything. The /health endpoint is cheap and needs no auth.
-export async function warmBackend(): Promise<void> {
-  try {
-    await fetch('/api/v1/health', { credentials: 'omit' });
-  } catch {
-    // ignore — warmup is best-effort
-  }
+  return response.json();
 }
 
 export const apnaaApi = {

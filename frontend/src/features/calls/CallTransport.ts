@@ -6,8 +6,8 @@ type Signal = { type: string; peer: string; offer?: boolean; data: string };
 type Link = {
   pc: RTCPeerConnection;
   remote: Remote;
-  audioSender: RTCRtpSender;
-  videoSender: RTCRtpSender;
+  audio: RTCRtpSender;
+  video: RTCRtpSender;
   offer: boolean;
   queue: Promise<void>;
   pending: RTCIceCandidateInit[];
@@ -32,15 +32,14 @@ function merge(a: Record<string, Remote>, b: Record<string, Remote>): Record<str
   for (const id of Object.keys(b)) {
     const pa = a[id], pb = b[id];
     if (!pa) return b;
-    if (
-      pa.connected !== pb.connected || pa.muted !== pb.muted ||
-      pa.video !== pb.video || pa.sharing !== pb.sharing ||
-      pa.weak !== pb.weak || pa.stream !== pb.stream
-    ) return b;
+    if (pa.connected !== pb.connected || pa.muted !== pb.muted || pa.video !== pb.video ||
+      pa.sharing !== pb.sharing || pa.weak !== pb.weak || pa.stream !== pb.stream) return b;
   }
-  return a;
+  return a; // nothing actually changed — reuse the reference to skip a React re-render
 }
 
+// One stable audio/video transceiver pair per member, even for audio-only starts.
+// Replacing a camera or sharing the display doesn't need a second SDP negotiation.
 export class CallTransport {
   private socket?: WebSocket;
   private links = new Map<string, Link>();
@@ -86,10 +85,12 @@ export class CallTransport {
       const stats = await link.pc.getStats().catch(() => null);
       let weak = false;
       stats?.forEach((row) => {
-        if (row.type === 'candidate-pair' && row.nominated && row.currentRoundTripTime > 0.55)
+        if (row.type === 'candidate-pair' && row.nominated && row.currentRoundTripTime > 0.55) {
           weak = true;
-        if (row.type === 'inbound-rtp' && row.kind === 'audio' && row.jitter > 0.08)
+        }
+        if (row.type === 'inbound-rtp' && row.kind === 'audio' && row.jitter > 0.08) {
           weak = true;
+        }
       });
       if (weak !== link.remote.weak) {
         link.remote.weak = weak;
@@ -119,6 +120,7 @@ export class CallTransport {
     ws.onclose = () => {
       if (this.stopped || this.socket !== ws) return;
       clearTimeout(this.heartbeat);
+      // A working peer connection can keep sending media during a socket outage.
       this.retry = window.setTimeout(
         () => this.connect(),
         Math.min(6000, 600 * 2 ** this.attempts++),
@@ -129,7 +131,11 @@ export class CallTransport {
       this.attempts = 0;
       arm();
       let frame: Signal;
-      try { frame = JSON.parse(event.data) as Signal; } catch { return; }
+      try {
+        frame = JSON.parse(event.data) as Signal;
+      } catch {
+        return;
+      }
       if (!frame.peer) return;
       if (frame.type === 'ready') {
         const existing = this.links.get(frame.peer);
@@ -140,6 +146,7 @@ export class CallTransport {
             existing.pc.iceConnectionState === 'connected' ||
             existing.pc.iceConnectionState === 'completed')
         ) {
+          // Keep healthy media flowing across signaling socket reconnects.
           existing.offer = !!frame.offer;
           this.send(frame.peer, 'media', this.flags);
           return;
@@ -148,10 +155,12 @@ export class CallTransport {
       }
       const link = this.links.get(frame.peer);
       if (!link) return;
+      // Serialize offer, answer and trickle ICE, including candidates that arrive before SDP.
       link.queue = link.queue
         .then(async () => {
-          if (this.links.get(frame.peer) === link && this.socket === ws)
+          if (this.links.get(frame.peer) === link && this.socket === ws) {
             await this.receive(frame, link);
+          }
         })
         .catch(() => {
           if (this.links.get(frame.peer) === link && this.socket === ws) ws.close();
@@ -160,8 +169,9 @@ export class CallTransport {
   }
 
   private send(target: string, type: string, payload: unknown) {
-    if (this.socket?.readyState === WebSocket.OPEN)
+    if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ type, target, data: JSON.stringify(payload) }));
+    }
   }
 
   private remove(id: string) {
@@ -171,7 +181,7 @@ export class CallTransport {
     clearTimeout(link.restart);
     clearTimeout(link.iceFlush);
     link.pc.close();
-    link.remote.stream.getTracks().forEach((t) => t.stop());
+    link.remote.stream.getTracks().forEach((track) => track.stop());
   }
 
   updateRoster(call: CallInfo) {
@@ -189,7 +199,10 @@ export class CallTransport {
     link.restart = window.setTimeout(() => {
       if (this.links.get(id) !== link || link.remote.connected) return;
       if (link.offer) {
-        if (link.pc.signalingState !== 'stable') { this.scheduleRestart(id, link, 1200); return; }
+        if (link.pc.signalingState !== 'stable') {
+          this.scheduleRestart(id, link, 1200);
+          return;
+        }
         link.queue = link.queue
           .then(() => this.offer(id, link, true))
           .catch(() => this.socket?.close());
@@ -199,7 +212,7 @@ export class CallTransport {
     }, delayMs);
   }
 
-  private create(id: string, isOfferer: boolean) {
+  private create(id: string, offer: boolean) {
     this.remove(id);
     const iceServers = this.call.ice_servers?.length ? this.call.ice_servers : FALLBACK_ICE;
     const pc = new RTCPeerConnection({
@@ -208,39 +221,18 @@ export class CallTransport {
       iceCandidatePoolSize: 4,
     });
     const local = this.stream;
-
-    // BOTH sides add transceivers upfront with sendrecv.
-    //
-    // Why both sides, not just the offerer?
-    // - The offerer's transceivers define the m-lines in the SDP offer.
-    // - The answerer adds matching transceivers BEFORE setRemoteDescription so
-    //   the browser pairs them by kind (audio↔audio, video↔video) rather than
-    //   creating extra inactive ones. This is the standard "perfect negotiation"
-    //   pattern and is universally supported.
-    // - Both senders carry the local track from the start, so both sides transmit
-    //   immediately once ICE connects — no replaceTrack dance needed.
-    const audioTrack = local.getAudioTracks()[0] ?? null;
-    const videoTrack = local.getVideoTracks()[0] ?? null;
-    // addTransceiver with a string creates a track-less transceiver; with a track
-    // it starts sending immediately. Use the track when available, fall back to
-    // the kind string so the m-line is still negotiated for future replaceTrack.
-    const audioSender = pc.addTransceiver(
-      audioTrack ?? 'audio',
-      { direction: 'sendrecv', streams: [local] },
-    ).sender;
-    const videoSender = pc.addTransceiver(
-      videoTrack ?? 'video',
-      { direction: 'sendrecv', streams: [local] },
-    ).sender;
-
+    const options: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
+    const audio = pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', options).sender;
+    const video = pc.addTransceiver(local.getVideoTracks()[0] ?? 'video', options).sender;
     const remote: Remote = {
-      connected: false, stream: new MediaStream(),
-      muted: false, video: false, sharing: false, weak: false,
+      connected: false,
+      stream: new MediaStream(),
+      muted: false,
+      video: false,
+      sharing: false,
+      weak: false,
     };
-    const link: Link = {
-      pc, remote, audioSender, videoSender,
-      offer: isOfferer, queue: Promise.resolve(), pending: [], iceBatch: [],
-    };
+    const link: Link = { pc, remote, audio, video, offer, queue: Promise.resolve(), pending: [], iceBatch: [] };
     this.links.set(id, link);
 
     const handleState = () => {
@@ -249,35 +241,44 @@ export class CallTransport {
         pc.connectionState === 'connected' ||
         pc.iceConnectionState === 'connected' ||
         pc.iceConnectionState === 'completed';
-      const failed = pc.connectionState === 'failed' || pc.iceConnectionState === 'failed';
+      const failed =
+        pc.connectionState === 'failed' || pc.iceConnectionState === 'failed';
       const disconnected =
         pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected';
       remote.connected = connected;
       this.publish();
-      if (connected) clearTimeout(link.restart);
-      else if (failed) this.scheduleRestart(id, link, 150);
-      else if (disconnected) this.scheduleRestart(id, link, 2400);
+      if (connected) {
+        clearTimeout(link.restart);
+      } else if (failed) {
+        this.scheduleRestart(id, link, 150);
+      } else if (disconnected) {
+        this.scheduleRestart(id, link, 2400);
+      }
     };
 
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.links.get(id) !== link) return;
+      // Batch ICE candidates and flush together to reduce signaling round-trips.
       link.iceBatch.push(event.candidate);
       clearTimeout(link.iceFlush);
       link.iceFlush = window.setTimeout(() => {
         if (this.links.get(id) !== link || !link.iceBatch.length) return;
         const batch = link.iceBatch.splice(0);
-        for (const c of batch) this.send(id, 'ice', c);
+        for (const candidate of batch) this.send(id, 'ice', candidate);
       }, 20);
     };
-
     pc.ontrack = (event) => {
       if (this.links.get(id) !== link) return;
-      if (!remote.stream.getTracks().some((t) => t.id === event.track.id))
+      if (!remote.stream.getTracks().some((t) => t.id === event.track.id)) {
         remote.stream.addTrack(event.track);
-      event.track.onunmute = () => { if (this.links.get(id) === link) this.publish(); };
+      }
+      // Trigger publish when the track becomes live (e.g. video enabled mid-call).
+      event.track.onunmute = () => {
+        if (this.links.get(id) === link) this.publish();
+      };
+      // Also publish immediately so the UI can react to the new track kind.
       this.publish();
     };
-
     pc.onconnectionstatechange = handleState;
     pc.oniceconnectionstatechange = handleState;
     this.send(id, 'media', this.flags);
@@ -315,8 +316,9 @@ export class CallTransport {
         await pc.setLocalDescription(answer);
         if (this.links.get(id) === link) this.send(id, 'answer', answer);
       }
-      for (const candidate of link.pending.splice(0))
+      for (const candidate of link.pending.splice(0)) {
         await pc.addIceCandidate(candidate).catch(() => undefined);
+      }
     }
   }
 
@@ -327,9 +329,8 @@ export class CallTransport {
 
   async replace(kind: 'video' | 'audio', track: MediaStreamTrack | null, stream: MediaStream) {
     this.stream = stream;
-    const senderKey = kind === 'audio' ? 'audioSender' : 'videoSender';
     const results = await Promise.allSettled(
-      [...this.links.values()].map((link) => link[senderKey].replaceTrack(track)),
+      [...this.links.values()].map((link) => link[kind].replaceTrack(track)),
     );
     if (results.some((x) => x.status === 'rejected')) this.socket?.close();
   }

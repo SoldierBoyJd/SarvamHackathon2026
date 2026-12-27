@@ -3,8 +3,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { useWorldStore } from '@/world/worldStore';
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary';
-import { registerPush } from '@/services/pushNotifications';
-import { warmBackend } from '@/services/apnaaApi';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,13 +59,6 @@ export const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('offline', syncNetworkStatus);
     };
   }, [simulatedOffline, pendingCount, setNetworkSyncState]);
-
-  // Wake Render's free-tier instance immediately on app load.
-  // This runs in background — no await — so the UI isn't blocked.
-  React.useEffect(() => {
-    void warmBackend();
-    void registerPush();
-  }, []);
 
   return (
     <ErrorBoundary>

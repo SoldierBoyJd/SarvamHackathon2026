@@ -252,13 +252,3 @@ class CallSeat(Base):
     expires: Mapped[datetime]
     joined: Mapped[datetime | None]
     departed: Mapped[datetime | None]
-
-
-class PushSubscription(Base):
-    """Web Push endpoint registered by a device for push notifications."""
-    __tablename__ = "push_subscriptions"
-    device_id: Mapped[UUID] = col(FK("devices.id", ondelete="CASCADE"), primary_key=True)
-    endpoint: Mapped[str] = col(unique=True)
-    p256dh: Mapped[str]
-    auth: Mapped[str]
-    updated_at: Mapped[datetime | None]

@@ -61,40 +61,20 @@ function explain(error: unknown) {
   if (error instanceof ApiError) {
     if (error.message === 'busy') return 'Already on another call. Try again shortly.';
     if (error.message === 'call_size') return 'Select up to five relatives on the Calls page.';
-    if (error.message === 'closed') return 'This call is no longer active.';
-    if (error.message === 'backend_unavailable' || error.status === 503 || error.status === 502)
-      return 'Server is waking up — please wait a moment and try again.';
     if (error.status === 429) return 'Too many calls. Wait a minute and try again.';
     if (error.status === 409 || error.status === 404) return 'This call is no longer available.';
     if (error.status === 401) return 'Sign in again to call your family.';
   }
   if (error instanceof DOMException) {
-    if (error.name === 'NotAllowedError') return 'Allow microphone access in your browser settings, then try again.';
-    if (error.name === 'NotFoundError') return 'No microphone found. Check your device.';
-    if (error.name === 'NotReadableError') return 'Microphone is busy. Close other apps using it and retry.';
-    if (error.name === 'SecurityError') return 'Media access blocked. Make sure you are on HTTPS.';
+    if (error.name === 'NotAllowedError') return 'Allow microphone or camera access in your browser’s site settings, then retry.';
+    if (error.name === 'NotFoundError') return 'No matching device found. Check your microphone or camera.';
+    if (error.name === 'NotReadableError') return 'This device is busy. Close other camera or microphone apps and retry.';
   }
-  if (error instanceof TypeError) return 'Network error. Check your connection and try again.';
-  return 'Could not start the call. Check your connection and try again.';
+  return 'Could not connect. Check your network and try again.';
 }
 
 function sendEnd(id: string, action: 'reject' | 'end') {
   void api.transitionCall(id, action).catch(() => undefined);
-}
-
-// Show a brief "Call ended" screen for 2.5s before fully clearing state.
-function finishWithNotice(message: string, signal = false) {
-  const attempt = current;
-  const state = read();
-  current = undefined;
-  sequence++;
-  clearTimeout(attempt?.deadline);
-  clearInterval(attempt?.sync);
-  attempt?.transport?.close();
-  stop(state.local);
-  if (signal && attempt?.id) sendEnd(attempt.id, state.session?.status === 'incoming' ? 'reject' : 'end');
-  update({ local: null, peers: {}, switching: false, notice: message, sharing: false });
-  window.setTimeout(() => { if (!current) update(initial); }, 2500);
 }
 
 function finish(message?: string, signal = true) {
@@ -146,14 +126,11 @@ async function capture(attempt: Attempt, video: boolean, group: boolean) {
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio,
-      video: video && (group
-        ? { ...camera, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 } }
-        : camera),
+      audio, video: video && (group ?
+        { ...camera, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 } } : camera)
     });
   } catch (error) {
     if (!video || attempt !== current) throw error;
-    // Camera failed — fall back to audio only.
     stream = await navigator.mediaDevices.getUserMedia({ audio });
     if (attempt === current) update({ notice: 'Camera unavailable. Continuing with voice. Tap Camera to retry.' });
   }
@@ -206,13 +183,15 @@ async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: strin
     const old = state.local.getVideoTracks()[0];
     const facing = old?.getSettings().facingMode === 'user' ? 'environment' : 'user';
     const exact = deviceId ? { deviceId: { exact: deviceId } } : {};
-    const constraints = kind === 'video'
-      ? { video: { ...camera, ...exact, ...(old && !deviceId ? { facingMode: { ideal: facing } } : {}) } }
-      : { audio: { ...audio, ...exact } };
+    const constraints = kind === 'video' ? {
+      video: {
+        ...camera, ...exact,
+        ...(old && !deviceId ? { facingMode: { ideal: facing } } : {})
+      }
+    } : { audio: { ...audio, ...exact } };
     let source: MediaStream;
-    try {
-      source = await navigator.mediaDevices.getUserMedia(constraints);
-    } catch (error) {
+    try { source = await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (error) {
       // Some mobile cameras require the previous lens to be released first.
       if (attempt !== current || kind !== 'video' || !old || state.sharing ||
         !(error instanceof DOMException && error.name === 'NotReadableError')) throw error;
@@ -225,9 +204,7 @@ async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: strin
     if (attempt === current && !(kind === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError')) {
       update({ notice: explain(error) });
     }
-  } finally {
-    if (attempt === current) update({ switching: false });
-  }
+  } finally { if (attempt === current) update({ switching: false }); }
 }
 
 function connect(attempt: Attempt, call: CallInfo) {
@@ -265,7 +242,7 @@ async function syncCall(id?: string, state?: string) {
   const attempt = current;
   if (attempt && (!attempt.id || (id && attempt.id !== id))) return;
   if (attempt && (state === 'ended' || state === 'rejected')) {
-    finishWithNotice(state === 'rejected' ? 'Call declined.' : 'Call ended.');
+    finish(state === 'rejected' ? 'Call declined.' : 'Call ended.', false);
     return;
   }
   if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
@@ -283,8 +260,8 @@ async function syncCall(id?: string, state?: string) {
       update({
         ...initial, session: {
           id: call.id, mode: call.mode, status: 'incoming', people,
-          title: people.length > 1 ? caller + ' · Group call' : caller,
-        },
+          title: people.length > 1 ? caller + ' · Group call' : caller
+        }
       });
       timeout(inbound, 60000, 'Missed call from ' + caller);
       monitor(inbound);
@@ -298,9 +275,8 @@ async function syncCall(id?: string, state?: string) {
   } catch (error) {
     if (seq !== sequence || current !== attempt || !attempt) return;
     if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
-      finishWithNotice(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.');
+      finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.', false);
     }
-    // On 503 during sync, just let the next interval retry — don't kill the call.
   }
 }
 
@@ -318,15 +294,12 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
     return;
   }
   try {
-    timeout(attempt, 90000, 'Could not start the call. Check your connection and try again.');
     const ctx = await ensureLiveContext();
     if (current !== attempt) return;
     attempt.user = ctx.userId;
     const participants = [...new Set([ctx.userId, ...ids])];
-    if (participants.length > 6 || participants.length < 2) {
-      finish('Choose one to five relatives on the Calls page.');
-      return;
-    }
+    if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
+    timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
     if (!await capture(attempt, mode === 'video', participants.length > 2)) return;
     if (current !== attempt) return;
     const others = participants.filter(uid => uid !== ctx.userId);
@@ -335,11 +308,8 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
     if (!chat) {
       const chats = await api.conversations(ctx.familyId);
       if (current !== attempt) return;
-      const match = chats.find(c =>
-        !c.archived && c.kind === 'group' &&
-        c.participant_ids.length === participants.length &&
-        participants.every(id => c.participant_ids.includes(id)),
-      );
+      const match = chats.find(c => !c.archived && c.kind === 'group' && c.participant_ids.length === participants.length &&
+        participants.every(id => c.participant_ids.includes(id)));
       chat = (match ?? await api.createConversation(ctx.familyId, 'group', participants)).id;
     }
     if (current !== attempt) return;
