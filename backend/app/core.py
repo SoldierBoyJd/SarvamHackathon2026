@@ -1,7 +1,9 @@
+import os
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+import certifi
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +52,8 @@ if "*" in cfg.origins or (
     )
 ):
     raise RuntimeError("Check TLS, cookies and allowed origins")
+
+os.environ.setdefault("PGSSLROOTCERT", certifi.where())
 
 engine = create_async_engine(
     cfg.database_url.get_secret_value(),

@@ -23,12 +23,16 @@ def get_redis() -> Redis | None:
         return None
     if _redis_client is None and not _redis_init_attempted:
         _redis_init_attempted = True
-        _redis_client = Redis.from_url(
-            url,
-            decode_responses=True,
-            socket_connect_timeout=1.5,
-            socket_timeout=1.5,
-        )
+        try:
+            _redis_client = Redis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=1.5,
+                socket_timeout=1.5,
+            )
+        except (RedisError, OSError, ValueError):
+            log.warning("Invalid REDIS_URL; using local cache fallback")
+            _redis_client = None
     return _redis_client
 
 
