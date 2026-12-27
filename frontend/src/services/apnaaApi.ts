@@ -85,7 +85,7 @@ export interface EntryView {
 export interface CallInfo {
   created: string;
   ice_servers?: RTCIceServer[];
-  people: {id: string; name: string; state: string}[];
+  people: { id: string; name: string; state: string }[];
   id: string;
   conversation_id: string;
   mode: 'voice' | 'video';
@@ -131,7 +131,7 @@ export function selectFamily(user: Profile, familyId: string | null) {
 
 async function allPages<T>(path: string) {
   const items: T[] = [];
-  for (;;) {
+  for (; ;) {
     const page = await request<T[]>(path + '?limit=50&offset=' + items.length);
     items.push(...page);
     if (page.length < 50) return items;
@@ -151,31 +151,54 @@ export class ApiError extends Error {
   constructor(public readonly status: number, code: string) { super(code); }
 }
 
+// Retry once on 503 (Render cold-start). The Worker already retries 3×,
+// but a client-side retry adds resilience for WebSocket upgrades and other
+// paths that bypass the Worker retry loop.
 async function request<T>(
   path: string,
   body?: unknown,
   method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
 ): Promise<T> {
-  const response = await fetch('/api/v1/' + path, {
-    credentials: 'include',
-    keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
-    ...(body === undefined && method === 'POST' ? {} : {
-      method,
-      headers: { 'Content-Type': 'application/json', 'X-Apnaa': '1' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }),
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null);
-    throw new ApiError(response.status, error?.error ?? 'request_failed');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch('/api/v1/' + path, {
+      credentials: 'include',
+      keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
+      ...(body === undefined && method === 'POST' ? {} : {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Apnaa': '1' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+    });
+    // On 503/502 retry after a short back-off (Render waking up).
+    if ((response.status === 503 || response.status === 502) && attempt < 2) {
+      await new Promise(r => setTimeout(r, 2000 * (attempt + 1)));
+      continue;
+    }
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new ApiError(response.status, error?.error ?? 'request_failed');
+    }
+    return response.json();
   }
-  return response.json();
+  throw new ApiError(503, 'backend_unavailable');
+}
+
+// Call once on app mount to wake Render's free-tier instance before the user
+// tries to do anything. The /health endpoint is cheap and needs no auth.
+export async function warmBackend(): Promise<void> {
+  try {
+    await fetch('/api/v1/health', { credentials: 'omit' });
+  } catch {
+    // ignore — warmup is best-effort
+  }
 }
 
 export const apnaaApi = {
   exchange: (accessToken: string, username?: string, discoverable = false) =>
-    request<Account>('auth/session/exchange', { access_token: accessToken, username, discoverable,
-      publishable_key: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY }),
+    request<Account>('auth/session/exchange', {
+      access_token: accessToken, username, discoverable,
+      publishable_key: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+    }),
   me: () => request<Account>('auth/me'),
   identity: (username: string, discoverable: boolean, by_email: boolean) =>
     request<Account>('sharing/identity', { username, discoverable, by_email }, 'PATCH'),
@@ -184,7 +207,7 @@ export const apnaaApi = {
   issue: (id: string, reusable: boolean, replace?: string) => request<Pass>('sharing/homes/' + id + '/links', { reusable, replace }),
   preview: (secret: string) => request<Preview>('sharing/preview', { secret }),
   apply: (preview: Preview, relationship: string) =>
-    request<{id: string}>('sharing/links/' + preview.id + '/request', { proof: preview.proof, relationship }),
+    request<{ id: string }>('sharing/links/' + preview.id + '/request', { proof: preview.proof, relationship }),
   requests: () => request<RequestStatus[]>('sharing/requests'),
   manage: (id: string) => request<Management>('sharing/homes/' + id + '/manage'),
   revoke: (id: string) => request<boolean>('sharing/links/' + id + '/revoke', {}),
@@ -228,7 +251,7 @@ export const apnaaApi = {
   async entries(familyId: string, section: Section) {
     const path = `families/${encodeURIComponent(familyId)}/${section}?limit=50`;
     const items: EntryView[] = [];
-    for (;;) {
+    for (; ;) {
       const last = items.at(-1);
       const page = await request<EntryView[]>(path + (last ? '&before=' + encodeURIComponent(last.id) : ''));
       items.push(...page);
@@ -402,7 +425,7 @@ export class EncryptedQueue extends Dexie {
     if (!op) return;
     const ack = await apnaaApi.sendMessage(op.resource_id, op);
     if (ack.operation_id !== op.operation_id || ack.device_id !== this.deviceId ||
-        ack.conversation_id !== op.resource_id) throw new Error('ack_mismatch');
+      ack.conversation_id !== op.resource_id) throw new Error('ack_mismatch');
     await this.transaction('rw', this.inbox, this.pending, async () => {
       await this.inbox.put(ack);
       await this.pending.delete(op.operation_id);
