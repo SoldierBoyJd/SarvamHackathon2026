@@ -1,8 +1,12 @@
-# FamilySpace lake scene
+# Apnaa courtyard scene
 
-[Emotion Agency](https://emotion-agency.com/) inspired the composition and scrolling transition. FamilySpace uses a heart and infinity loop rendered by [ParticleHeart](src/features/home/ParticleHeart.tsx). The backdrop contains no text or interface elements.
+The supplied [courtyard artwork](public/images/apnaa-courtyard.png) is displayed with its original colors and a contrast overlay. The [particle scene](src/components/scene/ParticleScene.tsx) morphs from a heart to the family portrait as the daily question comes into view. [Emotion Agency](https://emotion-agency.com/) inspired the scrolling transition.
 
-## Original landscape
+## Room paintings
+
+Eight original room illustrations were generated with imagegen and stored as local JPEGs. [RoomBackdrop](src/components/scene/RoomBackdrop.tsx) decodes the next illustration before starting its crossfade. The [ambient animations](src/components/scene/roomMotion.ts) use coordinates tied to each painting. When replacing artwork, update the coordinates of its light sources and moving details as well as the mobile framing in scene.css.
+
+## Archived lake concept
 
 I generated [violet-lake.png](public/images/violet-lake.png) with built-in image generation. The final prompt was
 

@@ -1,3 +1,4 @@
+import { useCompactChat } from './useCompactChat';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -81,14 +82,28 @@ export const ConversationsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('thread') ?? 'conv-kitchen-table';
   const mobileShowThread = Boolean(searchParams.get('thread'));
-  const [compact, setCompact] = React.useState(() => window.matchMedia('(max-width: 767px)').matches);
-  React.useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)');
-    const sync = () => setCompact(mq.matches);
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-  const inThread = compact && mobileShowThread;
+  const inThread = useCompactChat() && mobileShowThread;
+  const chat = React.useRef<HTMLDivElement>(null);
+  // Safari and Chrome can shrink only the visual viewport when typing.
+  React.useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const el = chat.current;
+    if (!inThread || !viewport || !el) return;
+    function fit() {
+      if (!viewport || !el || viewport.scale !== 1) return;
+      el.style.setProperty('--chat-height', viewport.height + 'px');
+      el.style.setProperty('--chat-top', viewport.offsetTop + 'px');
+    }
+    fit();
+    viewport.addEventListener('resize', fit);
+    viewport.addEventListener('scroll', fit);
+    return () => {
+      viewport.removeEventListener('resize', fit);
+      viewport.removeEventListener('scroll', fit);
+      el.style.removeProperty('--chat-height');
+      el.style.removeProperty('--chat-top');
+    };
+  }, [inThread]);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [replies, setReplies] = React.useState<Record<string, ChatMessage | null>>({});
@@ -125,6 +140,26 @@ export const ConversationsPage: React.FC = () => {
     for (const m of extras) byId.set(m.id, m);
     return Array.from(byId.values());
   }, [fetchedMessages, localMessagesByThread, selectedId]);
+
+  const messageList = React.useRef<HTMLDivElement>(null);
+  const latest = messages.at(-1)?.id;
+  React.useLayoutEffect(() => {
+    const list = messageList.current;
+    if (!list || !inThread || !latest) return;
+    const toLatest = () => { list.scrollTop = list.scrollHeight; };
+    toLatest();
+    // Keep the latest message visible when the keyboard changes the viewport.
+    let pinned = true;
+    const track = () => { pinned = list.scrollHeight - list.clientHeight - list.scrollTop < 32; };
+    const observer = new ResizeObserver(() => { if (pinned) toLatest(); });
+    observer.observe(list);
+    for (const child of list.children) observer.observe(child);
+    list.addEventListener('scroll', track, { passive: true });
+    return () => {
+      observer.disconnect();
+      list.removeEventListener('scroll', track);
+    };
+  }, [inThread, latest, selectedId, activeConversation?.id]);
 
   const filteredConversations = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -266,7 +301,7 @@ export const ConversationsPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-6xl px-2 pb-4 pt-1 sm:px-6 lg:px-8">
-      <div className="chat-layout flex flex-col overflow-hidden rounded-[24px] border border-[var(--room-muted)]/22 bg-[var(--room-panel)]/72 shadow-[0_24px_70px_rgba(0,0,0,0.6)] backdrop-blur-xl md:flex-row">
+      <div ref={chat} className="chat-layout flex flex-col overflow-hidden rounded-[24px] border border-[var(--room-muted)]/22 bg-[var(--room-panel)]/25 shadow-[0_24px_70px_rgba(0,0,0,0.45)] md:flex-row">
       {/* Left Pane: Conversation List (Dusk Glass) */}
       <section
         aria-label="Conversation list"
@@ -346,7 +381,7 @@ export const ConversationsPage: React.FC = () => {
       {/* Right Pane: Active Thread (Warm Tea Veranda Hearth Glass) */}
       <section
         aria-label="Active conversation"
-        className={`flex min-w-0 flex-1 flex-col bg-[var(--room-panel)]/68 text-[var(--room-text)] ${
+        className={`flex min-w-0 flex-1 flex-col bg-[var(--room-panel)]/40 text-[var(--room-text)] ${
           mobileShowThread ? 'flex' : 'hidden md:flex'
         }`}
       >
@@ -359,7 +394,7 @@ export const ConversationsPage: React.FC = () => {
                   type="button"
                   onClick={() => { setSearchParams({}); }}
                   aria-label="Back to conversations"
-                  className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-[var(--room-muted)] hover:bg-white/10 md:hidden"
+                  className="chat-back inline-flex min-h-10 min-w-10 items-center justify-center rounded-full text-[var(--room-muted)] hover:bg-white/10 md:hidden"
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
@@ -413,7 +448,7 @@ export const ConversationsPage: React.FC = () => {
             </header>
 
             {/* Messages Area */}
-            <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+            <div ref={messageList} className="message-scroll flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
               {messages.map((msg) => {
                 const isSelf = msg.senderId === CURRENT_USER_ID;
                 const isVoicePlaying = playingVoiceId === msg.id;
@@ -426,7 +461,7 @@ export const ConversationsPage: React.FC = () => {
                     <div
                       className={`max-w-[85%] rounded-[18px] px-4 py-3.5 sm:max-w-[72%] ${
                         isSelf
-                          ? 'border border-[var(--room-accent)]/35 bg-gradient-to-br from-[#824cbb] to-[#562898] text-[var(--room-text)] shadow-[0_8px_24px_rgba(0,0,0,0.28)]'
+                          ? 'border border-[var(--room-accent)]/35 bg-gradient-to-br from-[#aa6130] to-[#83431c] text-[var(--room-text)] shadow-[0_8px_24px_rgba(0,0,0,0.28)]'
                           : 'border border-[var(--room-accent)]/40 bg-[var(--room-paper)] text-[var(--room-ink)] shadow-[0_10px_28px_rgba(0,0,0,0.25)]'
                       }`}
                     >
@@ -437,7 +472,7 @@ export const ConversationsPage: React.FC = () => {
                       )}
 
                       {msg.replyTo && (
-                        <div className="mb-2 rounded-[var(--radius-xs)] border-l-2 border-[var(--accent-terracotta)] bg-[var(--bg-surface-warm)]/80 px-2.5 py-1.5 text-xs">
+                        <div className="mb-2 rounded-[var(--radius-xs)] border-l-2 border-[var(--accent-terracotta)] bg-[var(--bg-surface-warm)] text-[var(--ink-primary)] px-2.5 py-1.5 text-xs">
                           <span className="font-semibold">{msg.replyTo.senderName}: </span>
                           <span className="text-[var(--ink-secondary)]">{msg.replyTo.excerpt}</span>
                         </div>
@@ -460,11 +495,11 @@ export const ConversationsPage: React.FC = () => {
                               Translate Marathi → English (AI)
                             </button>
                           ) : (
-                            <div className="rounded-[var(--radius-sm)] border border-[var(--accent-plum)]/25 bg-[var(--accent-plum-soft)]/70 p-2.5 text-xs">
+                            <div className="rounded-[var(--radius-sm)] border border-[var(--accent-plum)]/25 bg-[var(--accent-plum-soft)] p-2.5 text-xs">
                               <p className="font-semibold text-[var(--accent-plum)]">
                                 AI Translation · Marathi → English
                               </p>
-                              <p className="mt-1 text-[var(--ink-primary)]">
+                              <p className="mt-1 text-[var(--room-ink)]">
                                 “Dear, today I offered the hibiscus flowers from the garden in
                                 prayer. I missed you very much.”
                               </p>
@@ -651,7 +686,7 @@ export const ConversationsPage: React.FC = () => {
                 placeholder={
                   simulatedOffline
                     ? 'Offline — message will be saved & queued…'
-                    : `Write to ${activeConversation.title}…`
+                    : inThread ? 'Message…' : `Write to ${activeConversation.title}…`
                 }
                 className="min-h-11 min-w-0 flex-1 rounded-full border border-white/18 bg-black/30 px-4 text-sm text-[var(--room-text)] placeholder:text-[var(--room-muted)]/55"
               />
@@ -669,6 +704,7 @@ export const ConversationsPage: React.FC = () => {
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <Sparkles className="h-8 w-8 text-[var(--accent-terracotta)]" />
             <p className="mt-2 font-display text-xl">Choose a family conversation</p>
+            {inThread && <button type="button" className="glass-link mt-4" onClick={() => setSearchParams({})}>Back to chats</button>}
           </div>
         )}
       </section>

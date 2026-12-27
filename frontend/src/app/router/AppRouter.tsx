@@ -58,7 +58,7 @@ function SceneRoutes() {
 
   return (
       <Routes location={leaving ? displayed : location}>
-        <Route element={<AppShell nextPath={location.pathname} leaving={leaving} />}>
+        <Route element={<AppShell nextKey={location.key} nextPath={location.pathname} leaving={leaving} />}>
           <Route path="/" element={<HomePage />} />
           <Route
             path="/conversations"

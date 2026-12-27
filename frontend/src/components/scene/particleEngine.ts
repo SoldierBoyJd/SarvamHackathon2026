@@ -1,11 +1,12 @@
+import { beadBatch } from './beadBatch';
 import type { DestinationId } from '@/world/types';
 import { clamp, constellation, makeShapes, sculptures, smooth, TAU } from './sculptures';
 
 // Pre-render specular highlights into a tiny atlas instead of making gradients per frame.
 function beadAtlas() {
-  const tones = ['#4110ae', '#6214db', '#8c24f4', '#ad42ff', '#cc64ff', '#ea87ff', '#ffadfc', '#ffd6ff', '#fffaff'];
+  const tones = ['#491D0B', '#7A3F23', '#AB5328', '#D47735', '#F9994C', '#FFBA6B', '#FFD394', '#FFE9C4', '#FFFCF2'];
   const atlas = document.createElement('canvas');
-  atlas.width = 32 * tones.length;
+  atlas.width = 32 * (tones.length + 1);
   atlas.height = 32;
   const c = atlas.getContext('2d')!;
   tones.forEach((tone, i) => {
@@ -20,6 +21,13 @@ function beadAtlas() {
     c.arc(x, 16, 15, 0, TAU);
     c.fill();
   });
+  c.fillStyle = '#fff';
+  c.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 ? 2.08 : 16;
+    c.lineTo(304 + r * Math.sin(i * Math.PI / 4), 16 - r * Math.cos(i * Math.PI / 4));
+  }
+  c.fill();
   return atlas;
 }
 
@@ -28,11 +36,20 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 type Pose = { x: number; y: number; size: number };
 
 export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+
   const particles = constellation(window.innerWidth < 720 ? 3200 : 5200);
   const shape = makeShapes(particles);
+  const portrait = shape('family');
   const atlas = beadAtlas();
+  const batch = beadBatch(canvas, atlas, particles.length, request);
+  const ctx = batch ? null : canvas.getContext('2d');
+  if (!batch && !ctx) return;
+  // Angle addition keeps the per-frame trigonometry independent of bead count.
+  const phases = new Float32Array(particles.length * 4);
+  particles.forEach(({ phase }, i) => {
+    phases.set([Math.sin(phase), Math.cos(phase), Math.sin(3 * phase), Math.cos(3 * phase)], i * 4);
+  });
+  let appliedJourney = 0, previousJourney = -1, previousSize = 0;
   // Cache the actual in-flight position, including any interrupted morph.
   const current = new Float32Array(particles.length * 3);
   const from = current.slice();
@@ -58,12 +75,17 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     const height = shell.clientHeight;
     const nextJourney = home ? smooth(window.scrollY / Math.max(1, height)) : 0;
     journey = reduced ? Number(nextJourney >= .5) : nextJourney;
-    shell.parentElement!.style.setProperty('--journey', String(journey));
+    if (journey !== appliedJourney || home && !pose) {
+      const value = String(journey);
+      button.closest<HTMLElement>('.lake-story')?.style.setProperty('--journey', value);
+      shell.querySelector<HTMLElement>('.lake-mist')?.style.setProperty('--journey', value);
+    }
+    appliedJourney = journey;
     const rect = button.getBoundingClientRect();
     const size = Math.min(rect.width, rect.height);
     target = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, size };
     visible = size > 0 && rect.bottom + size * .25 > 0 && rect.top - size * .25 < height;
-    canvas.hidden = !visible;
+    if (canvas.hidden === visible) canvas.hidden = !visible;
     scrollTilt = home ? 0 : clamp(window.scrollY / Math.max(size * 1.5, 1));
     if (!visible) pose = origin = null;
     request();
@@ -78,7 +100,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
 
   function draw(now: number) {
     frame = 0;
-    if (!ctx || !visible || paused || !target) return;
+    if (!visible || paused || !target) return;
     const step = reduced ? 0 : Math.min(.05, (now - last) / 1000);
     last = now;
     time += step;
@@ -86,13 +108,17 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     const flight = reduced || !origin ? 1 : smooth((now - flightStart) / 760);
     const arc = Math.sin(Math.PI * flight);
     const lift = origin ? Math.min(56, Math.abs(origin.x - target.x) * .14) : 0;
+    const previousPose = pose;
     pose = origin && flight < 1 ? {
       x: mix(origin.x, target.x, flight),
       y: mix(origin.y, target.y, flight) - lift * arc,
       size: mix(origin.size, target.size, flight) * (1 + .22 * arc),
     } : target;
     const size = pose.size * (1 - scrollTilt * .18);
-    canvas.style.transform = 'translate3d(' + (pose.x - size) + 'px,' + (pose.y - size) + 'px,0) scale(' + (size / 256) + ')';
+    if (previousPose !== pose || previousSize !== size) {
+      canvas.style.transform = 'translate3d(' + (pose.x - size) + 'px,' + (pose.y - size) + 'px,0) scale(' + (size / 256) + ')';
+      previousSize = size;
+    }
     if (!dragging) {
       spin += velocity * step;
       velocity *= Math.exp(-step * 3.5);
@@ -114,28 +140,50 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     pulse = Math.max(0, pulse - step * .85);
     const arrival = reduced ? 0 : Math.max(0, 1 - (now - arrivalStart) / 1300) ** 3;
     const scatter = arrival * .95 + burst * .75 + Math.sin(Math.PI * journey) * .43 + sweep * .62;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    const sw = Math.sin(time * 1.35), cw = Math.cos(time * 1.35);
+    const sy = Math.sin(time), cyPhase = Math.cos(time);
+    const sl = Math.sin(time * 2.5), cl = Math.cos(time * 2.5);
+    if (progress < 1 || journey !== previousJourney) {
+      for (let i = 0; i < particles.length; i++) {
+        const blend = progress === 1 ? 1 : smooth((progress - .23 * particles[i].tint) / .77);
+        for (let k = i * 3; k < i * 3 + 3; k++) {
+          current[k] = mix(from[k], mix(to[k], portrait[k], journey), blend);
+        }
+      }
+      previousJourney = progress < 1 ? -1 : journey;
+    }
+    let alpha = 1;
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
       const k = 3 * i;
-      const blend = progress === 1 ? 1 : smooth((progress - .23 * p.tint) / .77);
-      const wave = Math.sin(time * 1.35 + p.phase);
+      const j = i * 4;
+      const wave = cw * phases[j] + sw * phases[j+1];
       const jitter = (p.stray ? .12 : .014) + scatter * p.tint;
-      const x = (current[k] = mix(from[k], mix(to[k], p.loopX, journey), blend)) + jitter * wave;
-      const y = (current[k+1] = mix(from[k+1], mix(to[k+1], p.loopY, journey), blend)) + jitter * Math.cos(p.phase + time);
-      const z = (current[k+2] = mix(from[k+2], mix(to[k+2], p.loopZ, journey), blend)) + sweep * .45 * wave;
+      const x = current[k] + jitter * wave;
+      const y = current[k+1] + jitter * (cyPhase * phases[j+1] - sy * phases[j]);
+      const z = current[k+2] + sweep * .45 * wave;
       const depth = z * ct - x * st;
       const px = center + unit * (x * ct + z * st);
       const py = cy - unit * (y * cp - depth * sp);
-      const twinkle = Math.max(0, Math.cos(p.phase * 3 + time * 2.5)) ** 12;
+      const shine = Math.max(0, cl * phases[j+3] - sl * phases[j+2]);
+      const cube = shine * shine * shine;
+      const twinkle = cube * cube * cube * cube;
       const d = Math.max(1.2, unit * p.size * (1 + depth * 0.25 + wave * 0.13));
       const light = p.tint * 4.1 + depth * 2 + 1.1 + y + x * -0.85 + twinkle * 2;
       const col = Math.max(0, Math.min(8, Math.floor(light + (p.stray ? 2.6 : 0))));
-      ctx.globalAlpha = p.stray ? 0.58 + 0.4 * wave : 0.94;
+      const opacity = p.stray ? 0.58 + 0.4 * wave : 0.94;
+      if (batch) {
+        batch.push(px, py, d, col, opacity);
+        if (p.sparkle && twinkle > .08) batch.push(px, py, unit * .15 * twinkle, 9, twinkle);
+        continue;
+      }
+      if (!ctx) continue;
+      if (opacity !== alpha) ctx.globalAlpha = alpha = opacity;
       ctx.drawImage(atlas, col * 32, 0, 32, 32, px - d / 2, py - d / 2, d, d);
       if (p.sparkle && twinkle > 0.08) {
         const length = unit * 0.075 * twinkle;
-        ctx.globalAlpha = twinkle;
+        ctx.globalAlpha = alpha = twinkle;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.moveTo(px, py - length * 1.5);
@@ -146,7 +194,8 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
         ctx.fill();
       }
     }
-    ctx.globalAlpha = 1;
+    batch?.flush();
+    if (ctx) ctx.globalAlpha = 1;
     if (!reduced) request();
   }
 
@@ -179,9 +228,11 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   const leave = () => { over = false; };
   const observer = new ResizeObserver(resize);
   observer.observe(shell);
+  const layout = new ResizeObserver(measure);
   function attach(next: HTMLButtonElement | null) {
     if (button) {
       observer.unobserve(button);
+      layout.disconnect();
       button.removeEventListener('pointerdown', down);
       button.removeEventListener('lostpointercapture', release);
       button.removeEventListener('pointerenter', enter);
@@ -192,6 +243,10 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     button = next;
     if (button) {
       observer.observe(button);
+      // Search and filter controls can move the slot without resizing it.
+      for (const sibling of Array.from(button.parentElement?.children ?? [])) {
+        if (sibling !== button) layout.observe(sibling);
+      }
       button.addEventListener('pointerdown', down);
       button.addEventListener('lostpointercapture', release);
       button.addEventListener('pointerenter', enter);
@@ -199,6 +254,17 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       button.addEventListener('click', activate);
     }
   }
+  // Prepare one outline at a time outside navigation and scroll handlers.
+  const pending = Object.keys(sculptures) as DestinationId[];
+  let idle = 0;
+  function prepareOutline(deadline: IdleDeadline) {
+    if (!document.hidden && !paused && deadline.timeRemaining() > 7) {
+      const id = pending.shift();
+      if (id) shape(id);
+    }
+    if (pending.length && !paused && !document.hidden) idle = requestIdleCallback(prepareOutline);
+  }
+  if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(prepareOutline);
   resize();
   window.addEventListener('scroll', measure, { passive: true });
   window.addEventListener('resize', resize);
@@ -211,6 +277,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       paused = inactive;
       const now = performance.now();
       if (id !== destination) {
+        previousJourney = -1;
         from.set(current);
         to = shape(id);
         morphStart = destination && pose ? now : now - 1000;
@@ -238,6 +305,8 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     destroy() {
       cancelAnimationFrame(frame);
       attach(null);
+      if (idle) cancelIdleCallback(idle);
+      batch?.dispose();
       observer.disconnect();
       window.removeEventListener('scroll', measure);
       window.removeEventListener('resize', resize);

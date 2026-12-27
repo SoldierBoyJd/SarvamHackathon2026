@@ -129,7 +129,7 @@ export const EnvironmentLighting: React.FC = () => {
       <hemisphereLight
         ref={fillRef}
         color={targetPreset.fillColor}
-        groundColor="#634586"
+        groundColor="#7c4b2c"
         intensity={targetPreset.fillIntensity}
       />
 

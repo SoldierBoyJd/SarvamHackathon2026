@@ -19,7 +19,7 @@ const NODE_COLORS: Record<DestinationId, { base: string; emissive: string }> = {
   activities: { base: '#9ec5a8', emissive: '#58946f' },
   together: { base: '#eab3a2', emissive: '#cf745c' },
   family: { base: '#e9c79b', emissive: '#d89b52' },
-  'ai-companion': { base: '#b5c3e0', emissive: '#6e88bd' },
+  'ai-companion': { base: '#e2bea0', emissive: '#c27843' },
   settings: { base: '#cbbba8', emissive: '#9c866f' },
 };
 
@@ -74,30 +74,30 @@ function HearthSphere({ reducedMotion, onSelect }: { reducedMotion: boolean; onS
       <group ref={globe} rotation={[0.12, 0, 0]}>
         <mesh>
           <sphereGeometry args={[0.34, 48, 32]} />
-          <meshStandardMaterial color="#ad80ff" emissive="#762fd9" emissiveIntensity={0.48}
+          <meshStandardMaterial color="#f8ad70" emissive="#bc5f20" emissiveIntensity={0.48}
             roughness={0.25} metalness={0.55} />
         </mesh>
         {[-0.72, -0.36, 0, 0.36, 0.72].map(lat => (
           <mesh key={lat} position={[0, lat * 0.344, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.344 * Math.sqrt(1 - lat * lat), 0.005, 6, 64]} />
-            <meshStandardMaterial color="#fee2ff" emissive="#9c62ef" emissiveIntensity={0.4} metalness={0.7} />
+            <meshStandardMaterial color="#fdeede" emissive="#ea8e48" emissiveIntensity={0.4} metalness={0.7} />
           </mesh>
         ))}
         {Array.from({ length: 6 }, (_, i) => (
           <mesh key={i} rotation={[0, i * Math.PI / 6, 0]}>
             <torusGeometry args={[0.344, 0.004, 6, 64]} />
-            <meshStandardMaterial color="#f7cfff" emissive="#9c62ef" emissiveIntensity={0.3} metalness={0.7} />
+            <meshStandardMaterial color="#fce2c9" emissive="#ea8e48" emissiveIntensity={0.3} metalness={0.7} />
           </mesh>
         ))}
       </group>
       <group ref={gimbal}>
         <mesh rotation={[0.45, 0.2, 0]}>
           <torusGeometry args={[0.48, 0.018, 12, 64]} />
-          <meshStandardMaterial color="#f8cbff" metalness={0.82} roughness={0.24} />
+          <meshStandardMaterial color="#fcdfc4" metalness={0.82} roughness={0.24} />
         </mesh>
         <mesh rotation={[-0.5, 0.6, 0.3]}>
           <torusGeometry args={[0.58, 0.014, 12, 64]} />
-          <meshStandardMaterial color="#c8a3ff" metalness={0.78} roughness={0.3} />
+          <meshStandardMaterial color="#fac597" metalness={0.78} roughness={0.3} />
         </mesh>
       </group>
     </group>
@@ -281,17 +281,17 @@ function OrbitLabel({ label, detail }: { label: string; detail: string }) {
     image.height = detail ? 114 : 78;
     context.beginPath();
     context.roundRect(2, 2, image.width - 4, image.height - 4, 38);
-    context.fillStyle = 'rgba(30, 12, 64, .82)';
+    context.fillStyle = 'rgba(54,24,9, .82)';
     context.fill();
-    context.strokeStyle = 'rgba(232, 195, 255, .6)';
+    context.strokeStyle = 'rgba(252,218,187, .6)';
     context.lineWidth = 2;
     context.stroke();
     context.font = titleFont;
-    context.fillStyle = '#fffaff';
+    context.fillStyle = '#fffcf9';
     context.textAlign = 'center';
     context.fillText(label, image.width / 2, 51);
     if (detail) {
-      context.fillStyle = '#e3caff';
+      context.fillStyle = '#fcdfc3';
       context.font = subtitleFont;
       context.fillText(detail, image.width / 2, 90);
     }
@@ -384,7 +384,7 @@ const OrbitNode: React.FC<{
       <mesh>
         <sphereGeometry args={[0.32, 20, 20]} />
         <meshStandardMaterial
-          color={isSelected || isHovered ? '#f4d5ff' : '#5b358e'}
+          color={isSelected || isHovered ? '#fde5d0' : '#7e4623'}
           transparent
           opacity={isSelected ? 0.28 : isHovered ? 0.22 : 0.1}
           roughness={0.2}
@@ -463,7 +463,7 @@ export const OrbitSystem3D: React.FC<OrbitSystem3DProps> = ({
       >
         <HearthSphere reducedMotion={reducedMotion} onSelect={() => onSelectDestination('home')} />
 
-        <pointLight color="#df99ff" intensity={2.6} distance={8} decay={2} />
+        <pointLight color="#fabe8c" intensity={2.6} distance={8} decay={2} />
       </group>
 
       {/* Concentric Orbit Rings */}
@@ -472,15 +472,15 @@ export const OrbitSystem3D: React.FC<OrbitSystem3DProps> = ({
           {[0, 2.1, 4.2].map((angle, i) => (
             <mesh key={angle} position={[2.25 * Math.cos(angle), 2.25 * Math.sin(angle), 0]}>
               <sphereGeometry args={[i === 0 ? 0.045 : 0.03, 12, 12]} />
-              <meshStandardMaterial color="#f0dafe" emissive="#bd6eff" emissiveIntensity={1.2} />
+              <meshStandardMaterial color="#fce8d5" emissive="#f7a15c" emissiveIntensity={1.2} />
             </mesh>
           ))}
         </group>
         <mesh ref={ring1Ref}>
           <torusGeometry args={[1.45, 0.009, 10, 80]} />
           <meshStandardMaterial
-            color="#ded7ff"
-            emissive="#bba6ff"
+            color="#fde7d2"
+            emissive="#fac79b"
             emissiveIntensity={0.35}
             transparent
             opacity={0.55}
@@ -491,8 +491,8 @@ export const OrbitSystem3D: React.FC<OrbitSystem3DProps> = ({
         <mesh ref={ring2Ref}>
           <torusGeometry args={[2.25, 0.012, 12, 96]} />
           <meshStandardMaterial
-            color="#ffddff"
-            emissive="#eca4ff"
+            color="#fdead9"
+            emissive="#fac698"
             emissiveIntensity={hoveredNode ? 0.6 : 0.32}
             transparent
             opacity={0.62}
@@ -503,7 +503,7 @@ export const OrbitSystem3D: React.FC<OrbitSystem3DProps> = ({
         <mesh>
           <torusGeometry args={[2.85, 0.007, 8, 96]} />
           <meshStandardMaterial
-            color="#c7aeff"
+            color="#fbcca4"
             transparent
             opacity={0.28}
             metalness={0.6}

@@ -51,7 +51,7 @@ export const CallOverlay: React.FC = () => {
 
   if (isMinimized) {
     return (
-      <div className="fixed bottom-20 left-4 z-50 flex items-center gap-3 rounded-full border border-[var(--room-accent)]/35 bg-[var(--room-panel)]/90 px-4 py-2 text-[var(--room-text)] shadow-[0_14px_38px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-6 md:left-6">
+      <div className="call-mini fixed bottom-20 left-4 z-50 flex items-center gap-3 rounded-full border border-[var(--room-accent)]/35 bg-[var(--room-panel)]/90 px-4 py-2 text-[var(--room-text)] shadow-[0_14px_38px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-6 md:left-6">
         <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#7EC9A6]" />
         <div className="text-sm">
           <span className="font-display font-medium">{session.title}</span>
@@ -84,7 +84,7 @@ export const CallOverlay: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label={`Family call with ${session.title}`}
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-[radial-gradient(circle_at_50%_40%,rgba(64,40,124,0.48)_0%,rgba(18,9,38,0.92)_100%)] p-5 text-[#F5F1EA] backdrop-blur-[6px] sm:p-8"
+      className="call-screen fixed inset-0 z-50 flex flex-col justify-between bg-[radial-gradient(circle_at_50%_40%,rgba(109,57,27,0.48)_0%,rgba(32,15,7,0.92)_100%)] p-5 text-[#F5F1EA] backdrop-blur-[6px] sm:p-8"
     >
       {/* Top bar with timer & floating self PIP */}
       <div className="flex items-start justify-between">
@@ -150,7 +150,7 @@ export const CallOverlay: React.FC = () => {
                 key={participant.memberId}
                 className={`relative flex aspect-[4/3] flex-col items-center justify-center overflow-hidden rounded-[24px] border backdrop-blur-md transition-all duration-300 ${
                   speaking
-                    ? 'border-[var(--room-accent)]/70 bg-gradient-to-b from-[#3A271D]/85 to-[#1E1511]/90 shadow-[0_0_40px_rgba(183,132,255,0.22)]'
+                    ? 'border-[var(--room-accent)]/70 bg-gradient-to-b from-[#3A271D]/85 to-[#1E1511]/90 shadow-[0_0_40px_rgba(248,176,116,0.22)]'
                     : 'border-white/12 bg-[#1E1612]/75 hover:border-white/25'
                 }`}
               >

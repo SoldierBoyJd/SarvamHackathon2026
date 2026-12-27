@@ -64,7 +64,7 @@ export const ActivitiesPage: React.FC = () => {
 
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
-      <RoomIntro caption="The garden pavilion" title={<><em>Family</em> Activities</>}
+      <RoomIntro caption="The games attic" title={<><em>Family</em> Activities</>}
         description="Share a story, take a photo or try a round of family trivia." />
 
       {/* Tactile Garden Table Selector */}
@@ -77,14 +77,14 @@ export const ActivitiesPage: React.FC = () => {
           const isActive = activeTab === act.id;
           return (
             <button
-              key={act.id}
+              key={act.id} data-room-action={act.id}
               role="tab"
               aria-selected={isActive}
               type="button"
               onClick={() => setActiveTab(act.id)}
               className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all backdrop-blur-md ${
                 isActive
-                  ? 'border-[var(--room-text)]/60 bg-gradient-to-r from-[var(--room-accent)] to-[#bf98ee] text-[var(--room-ink)] shadow-[0_0_18px_rgba(183,132,255,0.35)]'
+                  ? 'border-[var(--room-text)]/60 bg-gradient-to-r from-[var(--room-accent)] to-[#ecb385] text-[var(--room-ink)] shadow-[0_0_18px_rgba(248,176,116,0.35)]'
                   : 'border-white/15 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:border-white/30 hover:bg-[var(--room-panel)]/85'
               }`}
             >
@@ -103,7 +103,7 @@ export const ActivitiesPage: React.FC = () => {
 
         <button
           role="tab"
-          aria-selected={activeTab === 'ask-grandma'}
+          data-room-action="ask-grandma" aria-selected={activeTab === 'ask-grandma'}
           type="button"
           onClick={() => setActiveTab('ask-grandma')}
           className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border px-4 text-xs font-semibold transition-all backdrop-blur-md ${

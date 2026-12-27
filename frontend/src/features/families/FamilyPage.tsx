@@ -128,7 +128,7 @@ export const FamilyPage: React.FC = () => {
                       tabIndex={0}
                       className={`group flex cursor-pointer items-center justify-between gap-3 rounded-[16px] border p-3 transition-all ${
                         isSelected
-                          ? 'border-[var(--room-accent)]/70 bg-gradient-to-r from-[#5b3694]/90 to-[var(--room-panel)]/90 shadow-[0_0_24px_rgba(183,132,255,0.22)]'
+                          ? 'border-[var(--room-accent)]/70 bg-gradient-to-r from-[#834824]/90 to-[var(--room-panel)]/90 shadow-[0_0_24px_rgba(248,176,116,0.22)]'
                           : 'border-white/10 bg-black/25 hover:border-white/25 hover:bg-white/8'
                       }`}
                     >
@@ -216,7 +216,7 @@ export const FamilyPage: React.FC = () => {
                       {selectedMember.name}
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--room-ink)]">
-                      {selectedMember.isOnline ? 'Active in FamilySpace' : 'Quietly offline'}
+                      {selectedMember.isOnline ? `Active in ${BRAND.name}` : 'Quietly offline'}
                     </p>
                   </div>
                 </div>

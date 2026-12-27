@@ -1,3 +1,4 @@
+import { BRAND } from '@/config/brand';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -44,7 +45,7 @@ export const SettingsPage: React.FC = () => {
 
       <div className="mt-8 space-y-6">
         {/* 3D World & Motion Comfort */}
-        <section className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
+        <section data-room-action="motion" tabIndex={-1} className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Box className="h-5 w-5 text-[var(--room-accent)]" />
@@ -55,7 +56,7 @@ export const SettingsPage: React.FC = () => {
             </span>
           </div>
           <p className="mt-1 text-xs text-[var(--room-muted)]/75">
-            Switch between the interactive 3D Evening Courtyard and the lightweight 2D view, or reduce motion throughout FamilySpace.
+            Switch between the interactive 3D Evening Courtyard and the lightweight 2D view, or reduce motion throughout {BRAND.name}.
           </p>
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
@@ -102,7 +103,7 @@ export const SettingsPage: React.FC = () => {
           <p className="mt-1 text-xs text-[var(--room-muted)]/75">
             Choose a brighter lake, a night sky, or follow your device.
           </p>
-          <div className="mt-4 grid grid-cols-3 gap-3">
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
             {(
               [
                 { id: 'light', label: 'Daylight', icon: Sun },
@@ -131,7 +132,7 @@ export const SettingsPage: React.FC = () => {
         </section>
 
         {/* Multigenerational Reading Comfort */}
-        <section className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
+        <section data-room-action="reading" tabIndex={-1} className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
           <div className="flex items-center gap-2">
             <Type className="h-5 w-5 text-[var(--room-accent)]" />
             <h2 className="font-display text-xl font-medium">Reading Comfort (Text Size)</h2>
@@ -139,7 +140,7 @@ export const SettingsPage: React.FC = () => {
           <p className="mt-1 text-xs text-[var(--room-muted)]/75">
             Larger text makes conversations and memories effortless to read across generations.
           </p>
-          <div className="mt-4 grid grid-cols-3 gap-3">
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
             {(
               [
                 { id: 'standard', label: 'Standard (16px)' },

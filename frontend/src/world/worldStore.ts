@@ -54,7 +54,9 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     if (typeof window !== 'undefined') window.localStorage.setItem('fs_reduced_motion', String(reducedMotion));
     set({ reducedMotion });
   },
-  setExploreWorldMode: (exploreWorldMode) => set({ exploreWorldMode }),
+  setExploreWorldMode: (exploreWorldMode) => set(exploreWorldMode
+    ? { exploreWorldMode, activeDestination: 'home', hoveredNode: null, focusedNode: null }
+    : { exploreWorldMode }),
   setIsTransitioning: (isTransitioning) => set({ isTransitioning }),
   markWebGLLost: () => set({ webglSupported: false, deviceTier: 'fallback', prefer2DFallback: true, exploreWorldMode: false }),
   enable3D: () => {

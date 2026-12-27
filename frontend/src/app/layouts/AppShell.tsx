@@ -1,7 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useCompactChat } from '@/features/conversations/useCompactChat';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Box, CornerDownRight, Menu, Search, Sprout } from 'lucide-react';
 import { FamilySidebar, FAMILY_ROOMS, ThemeSwitch, type Panel } from '@/components/navigation/FamilySidebar';
+import { RoomInteractions } from '@/components/scene/RoomInteractions';
 import { ParticleScene } from '@/components/scene/ParticleScene';
 import { CallOverlay } from '@/features/calls/CallOverlay';
 import { ToastContainer, useToastStore } from '@/components/feedback/Toast';
@@ -17,13 +19,13 @@ const shortcuts = FAMILY_ROOMS.filter(r => ['/conversations', '/memories', '/tog
 function Wordmark() {
   return (
     <NavLink to="/" className="wordmark" aria-label={BRAND.name + ' home'}>
-      Family<em>Space</em>
+      {BRAND.name}
     </NavLink>
   );
 }
 
-export function AppShell({ nextPath, leaving }: { nextPath: string; leaving: boolean }) {
-  const { pathname, key: locationKey } = useLocation();
+export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; nextPath: string; leaving: boolean }) {
+  const { pathname, search, key: locationKey } = useLocation();
   const navigate = useNavigate();
   const { pushToast } = useToastStore();
   const session = useCallStore(s => s.session);
@@ -31,25 +33,50 @@ export function AppShell({ nextPath, leaving }: { nextPath: string; leaving: boo
   const setExploreWorldMode = useWorldStore(s => s.setExploreWorldMode);
   const setActiveDestination = useWorldStore(s => s.setActiveDestination);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const home = pathname === '/';
+  const compactChat = useCompactChat();
+  const thread = pathname.replace(/\/+$/, '') === '/conversations' && Boolean(new URLSearchParams(search).get('thread'));
   const destination = routeToDestination(nextPath);
 
   useLayoutEffect(() => {
     setPanel(null);
     setExploreWorldMode(false);
-    if (!leaving) window.scrollTo(0, 0);
-  }, [locationKey, leaving, setExploreWorldMode]);
+  }, [nextKey, setExploreWorldMode]);
 
   useLayoutEffect(() => {
-    if (!session) setActiveDestination(routeToDestination(pathname));
-  }, [pathname, session, setActiveDestination]);
+    const params = new URLSearchParams(search);
+    const detail = params.has('thread') || params.has('memory') || params.has('album');
+    const main = document.querySelector('.shell-main');
+    const bar = document.querySelector('.site-header');
+    // Detail links should land on the open book or conversation. The room
+    // stays above the content and is available by scrolling back up.
+    const top = detail && main ? parseFloat(getComputedStyle(main).paddingTop) - (bar?.clientHeight ?? 0) - 12 : 0;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+  }, [locationKey, search]);
+
+  useLayoutEffect(() => {
+    if (!showWorld && !session) setActiveDestination(routeToDestination(pathname));
+  }, [pathname, session, showWorld, setActiveDestination]);
 
   useEffect(() => {
-    const scroll = () => setScrolled(window.scrollY > 40);
+    let lastY = window.scrollY;
+    const scroll = () => {
+      const y = Math.max(0, window.scrollY);
+      setScrolled(y > 40);
+      // Make space while reading. A short upward swipe brings navigation back.
+      if (!dock.current || innerWidth > 760) return;
+      const atEnd = y + innerHeight >= document.documentElement.scrollHeight - 16;
+      if (!atEnd && y > 40 && Math.abs(y - lastY) < 8) return;
+      const hide = !atEnd && y > lastY && y > 80;
+      if (dock.current.hasAttribute('data-away') !== hide) dock.current.toggleAttribute('data-away', hide);
+      lastY = y;
+    };
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !panel && showWorld) setExploreWorldMode(false);
     };
+    dock.current?.removeAttribute('data-away');
     scroll();
     window.addEventListener('scroll', scroll, { passive: true });
     window.addEventListener('keydown', escape);
@@ -57,7 +84,7 @@ export function AppShell({ nextPath, leaving }: { nextPath: string; leaving: boo
       window.removeEventListener('scroll', scroll);
       window.removeEventListener('keydown', escape);
     };
-  }, [panel, showWorld, setExploreWorldMode]);
+  }, [panel, showWorld, setExploreWorldMode, locationKey]);
 
   const selectDestination = useCallback((id: DestinationId) => {
     setActiveDestination(id);
@@ -78,7 +105,7 @@ export function AppShell({ nextPath, leaving }: { nextPath: string; leaving: boo
   };
 
   return (
-    <div className={`app-shell ${showWorld ? 'world-shell' : home ? 'home-shell' : 'room-shell'}`}>
+    <div data-thread={thread || undefined} className={`app-shell ${showWorld ? 'world-shell' : home ? 'home-shell' : 'room-shell'}`}>
       {showWorld && <Suspense fallback={<p className="world-loading micro">Opening the courtyard…</p>}>
         <WorldCanvas onSelectDestination={selectDestination} />
       </Suspense>}
@@ -98,17 +125,19 @@ export function AppShell({ nextPath, leaving }: { nextPath: string; leaving: boo
         </div>
         <NavLink className="glass-link" to="/family">Our family <CornerDownRight size={17} /></NavLink>
       </header>
+      <RoomInteractions room={destination}>
       <ParticleScene destination={destination} paused={showWorld}>
         <main className="shell-main" inert={showWorld || leaving} aria-hidden={showWorld}
           data-transition={leaving ? 'leaving' : 'entering'}>
           <div className={home ? 'home-content' : 'room-transition'} key={pathname}><Outlet /></div>
         </main>
       </ParticleScene>
-      <div className="floating-nav">
+      </RoomInteractions>
+      {(!thread || !compactChat || showWorld) && <div className="floating-nav" ref={dock}>
         <button aria-label="Open menu" aria-haspopup="dialog" onClick={() => setPanel('menu')}><Menu /></button>
         <Wordmark />
         <NavLink className="helper-orb" to="/ai-companion" title="AI helper" aria-label="AI helper" />
-      </div>
+      </div>}
       {showWorld && <button className="return-button glass-link" onClick={toggle3D}>Return to 2D</button>}
       {panel && <FamilySidebar panel={panel} onClose={() => setPanel(null)} onSwitch={setPanel} toggle3D={toggle3D} showWorld={showWorld} />}
       <CallOverlay />

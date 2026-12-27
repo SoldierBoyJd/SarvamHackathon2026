@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, CornerDownRight,
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, Heart, BookOpen,
   Image as Photo, Mic, Pencil, Square, X,
 } from 'lucide-react';
 import { familyService } from '@/services/familyService';
@@ -11,6 +11,7 @@ import { useWorldStore } from '@/world/worldStore';
 import { BRAND } from '@/config/brand';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import './home.css';
+import './scrapbook.css';
 
 function greeting() {
   const hour = new Date().getHours();
@@ -125,9 +126,14 @@ export function HomePage() {
   const { data: activities = [] } = useQuery({ queryKey: ['activities'], queryFn: familyService.getActivities });
   const { data: events = [] } = useQuery({ queryKey: ['together-events'], queryFn: familyService.getTogetherEvents });
   const [slide, setSlide] = useState(0);
+  const [direction, setDirection] = useState(0);
   const reduced = useWorldStore(s => s.reducedMotion);
   const question = useRef<HTMLDivElement>(null);
   const photos = memories.filter(memory => memory.coverImageUrl);
+  function turnPage(step: number) {
+    setDirection(step);
+    setSlide(current => (current + step + photos.length) % photos.length);
+  }
   const memory = photos[slide] ?? photos[0];
   const memoryUrl = '/memories?memory=' + encodeURIComponent(memory?.id ?? '');
   const links = [
@@ -160,34 +166,53 @@ export function HomePage() {
       <div className="journal">
         {memory && <section className="memory-feature" aria-labelledby="memory-title">
           <header className="journal-header micro">
-            <span>01 / From the family album</span>
+            <h2>From the family <em>album</em></h2>
             <Link to="/memories">All memories <ArrowUpRight size={16} /></Link>
           </header>
-          <div className="featured-spread">
+          <div className="featured-spread" data-direction={direction}>
+            <span className="paper-turn" key={'leaf-' + memory.id} aria-hidden="true" />
+            <div className="photo-page">
+            <span className="album-tab" aria-hidden="true"><Heart size={16} /></span>
             <Link className="feature-image" to={memoryUrl} aria-label={'Open ' + memory.title}>
-              <img src={memory.coverImageUrl} alt={memory.title} key={memory.id}
+              <img decoding="async" fetchPriority="low" src={memory.coverImageUrl} alt={memory.title} key={memory.id}
                 onError={e => { if (!e.currentTarget.src.endsWith('/images/museum-gallery.jpg')) e.currentTarget.src = '/images/museum-gallery.jpg'; }} />
+              <span>{memory.dateLabel}</span>
             </Link>
+            <svg aria-hidden="true" className="postmark" viewBox="0 0 156 90" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <circle cx="110" cy="45" r="41"/><circle cx="110" cy="45" r="36"/>
+              <path d="M110 51 C80 32 103 23 110 35 C118 23 139 32 110 51Z"/>
+              <text x="110" y="65" textAnchor="middle" stroke="none" fill="currentColor" fontSize="12" letterSpacing="2">APNAA</text>
+              {[32,40,48,56].map(y => <path key={y} d={`M3 ${y} q18 -8 36 0 t36 0`} />)}
+            </svg>
+            </div>
             <div className="feature-copy">
               <div key={memory.id} aria-live="polite">
-                <p className="micro">{memory.dateLabel} · {memory.authorName}</p>
+                <p className="byline">From {memory.authorName}’s collection</p>
                 <h2 id="memory-title">{memory.title}</h2>
                 <p>{memory.story}</p>
-                <Link to={memoryUrl} className="glass-link">Open memory <CornerDownRight size={17}/></Link>
+                
               </div>
+              <div className="book-controls">
+              <Link to={memoryUrl} className="glass-link"><BookOpen size={17}/>Open memory</Link>
               {photos.length > 1 && <div className="feature-pager micro">
-                <button aria-label="Previous memory" onClick={() => setSlide((slide + photos.length - 1) % photos.length)}><ArrowLeft size={19}/></button>
+                <button aria-label="Previous memory" onClick={() => turnPage(-1)}><ArrowLeft size={19}/></button>
                 <span>{String(slide + 1).padStart(2,'0')} / {String(photos.length).padStart(2,'0')}</span>
-                <button aria-label="Next memory" onClick={() => setSlide((slide + 1) % photos.length)}><ArrowRight size={19}/></button>
+                <button aria-label="Next memory" onClick={() => turnPage(1)}><ArrowRight size={19}/></button>
               </div>}
+              </div>
             </div>
           </div>
         </section>}
         <section className="family-list" aria-label="Around the family">
-          <header className="journal-header micro"><span>02 / Around the family</span><Link to="/family">Our family <ArrowUpRight size={16}/></Link></header>
-          {links.map(({ to, name, headline, detail }, i) => <Link className="family-line" to={to} key={to}>
-            <span className="micro">(0{i + 1}) {name}</span><strong>{headline}</strong><small>{detail}</small><ArrowUpRight />
-          </Link>)}
+          <header className="journal-header micro"><h2>Around the <em>family</em></h2><Link to="/family">Our family <ArrowUpRight size={16}/></Link></header>
+          <div className="photo-line">
+            {links.map(({ to, name, headline, detail }) => <Link className="family-print" to={to} key={to}>
+              <img alt="" loading="lazy" decoding="async" src={`/images/apnaa-${to.slice(1)}.jpg`} />
+              <span>{name} <ArrowUpRight size={20}/></span>
+              <strong>{headline}</strong>
+              <small>{detail}</small>
+            </Link>)}
+          </div>
         </section>
         <footer className="journal-footer micro">
           {BRAND.name}

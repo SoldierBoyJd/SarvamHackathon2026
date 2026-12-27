@@ -22,7 +22,7 @@ export const Avatar: React.FC<AvatarProps> = ({
   name,
   initials,
   src,
-  accentColor = '#7340B7',
+  accentColor = '#a25a2b',
   size = 'md',
   isOnline = false,
   showStatus = false,

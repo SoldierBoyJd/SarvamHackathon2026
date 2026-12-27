@@ -74,13 +74,13 @@ export const TogetherPage: React.FC = () => {
         <Button
           variant="primary"
           icon={<Plus className="h-4 w-4" />}
-          onClick={() => setModalOpen(true)}
+          data-room-action="plan" onClick={() => setModalOpen(true)}
         >
           Plan a Gathering
         </Button>
       </RoomIntro>
 
-      <div className="mt-8 space-y-5">
+      <div data-room-action="events" tabIndex={-1} className="mt-8 space-y-5">
         {events.map((evt) => (
           <article
             key={evt.id}
@@ -143,7 +143,7 @@ export const TogetherPage: React.FC = () => {
         >
           <form
             onSubmit={handleAddEvent}
-            className="w-full max-w-md rounded-[var(--radius-lg)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-elevated)]"
+            className="w-full max-w-md rounded-[var(--radius-lg)] bg-[var(--bg-surface)] p-6 text-[var(--ink-primary)] shadow-[var(--shadow-elevated)]"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-medium">Plan a Gathering</h2>

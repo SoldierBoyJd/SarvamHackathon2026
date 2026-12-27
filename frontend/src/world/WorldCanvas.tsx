@@ -22,7 +22,7 @@ function ContextLossListener() {
     const onLost = (event: Event) => {
       event.preventDefault();
       // Canvas disposal during a deliberate switch to 2D can also lose its context.
-      if (!useWorldStore.getState().prefer2DFallback) markWebGLLost();
+      if (canvas.isConnected && useWorldStore.getState().exploreWorldMode) markWebGLLost();
     };
     canvas.addEventListener('webglcontextlost', onLost);
     return () => canvas.removeEventListener('webglcontextlost', onLost);

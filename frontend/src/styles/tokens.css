@@ -1,20 +1,20 @@
 :root {
-  --link-accent: #7931bd;
-  --room-panel: #21163f;
-  --room-accent: #d8b7ff;
-  --room-ink: #26173e;
-  --room-text: #fdf9ff;
-  --room-muted: #eee5ff;
-  --room-paper: #f4edff;
+  --link-accent: #7A3F23;
+  --room-panel: #341A0F;
+  --room-accent: #FFC689;
+  --room-ink: #32170E;
+  --room-text: #fffbf8;
+  --room-muted: #feefe2;
+  --room-paper: #FFF2DC;
   --font-display: 'Instrument Serif', Georgia, Cambria, 'Times New Roman', serif;
   --font-sans: 'Plus Jakarta Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Daylight / Reading Surfaces (used in Conversations & Settings) */
-  --bg-canvas: #f5efff;
+  --bg-canvas: #fef5ed;
   --bg-surface: #ffffff;
-  --bg-surface-warm: #eae0fa;
-  --bg-surface-elevated: #fcf9ff;
+  --bg-surface-warm: #f9e9da;
+  --bg-surface-elevated: #fffbf8;
   --bg-overlay: rgba(18, 14, 12, 0.65);
 
   /* Atmospheric Courtyard / Hearth Surfaces */
@@ -31,17 +31,17 @@
   --parchment-border: rgba(120, 92, 62, 0.2);
 
   /* Ink */
-  --ink-primary: #211637;
-  --ink-secondary: #534767;
-  --ink-muted: #746781;
-  --ink-on-accent: #fcf9ff;
+  --ink-primary: #311a0f;
+  --ink-secondary: #64412c;
+  --ink-muted: #81593f;
+  --ink-on-accent: #fffbf8;
   --ink-on-hearth: #fbf5ec;
   --ink-on-hearth-muted: rgba(251, 245, 236, 0.72);
 
   /* Accents */
-  --accent-amber: #b892ee;
-  --accent-terracotta: #7837ca;
-  --accent-terracotta-hover: #6024ad;
+  --accent-amber: #ebaf7e;
+  --accent-terracotta: #7A3F23;
+  --accent-terracotta-hover: #5B2A17;
   --accent-terracotta-soft: #f6e6df;
 
   --accent-sage: #3b6654;
@@ -50,8 +50,17 @@
   --accent-ochre: #b8741e;
   --accent-ochre-soft: #faf0dc;
 
-  --accent-plum: #6f5588;
-  --accent-plum-soft: #efeaf6;
+  /* Theme-aware reading panels. Physical album paper keeps its own ink. */
+  --reading-panel: var(--room-paper);
+  --notice-surface: var(--accent-ochre-soft);
+  --notice-accent: #875013;
+  --result-surface: var(--accent-sage-soft);
+  --result-accent: var(--accent-sage);
+  --disabled-surface: #e5ccb5;
+  --disabled-ink: #62402c;
+
+  --accent-plum: #825335;
+  --accent-plum-soft: #f7ede4;
 
   --accent-crimson: #b33939;
   --accent-crimson-soft: #fae6e6;
@@ -59,7 +68,7 @@
   /* Borders */
   --border-hairline: rgba(30, 27, 24, 0.1);
   --border-medium: rgba(30, 27, 24, 0.18);
-  --border-focus: #b892ee;
+  --border-focus: #ebaf7e;
 
   /* Radii */
   --radius-xs: 6px;
@@ -78,15 +87,22 @@
 }
 
 [data-theme='dark'] {
-  --link-accent: #e3caff;
-  --room-panel: #130c26;
-  --bg-canvas: #140e24;
-  --bg-surface: #251b39;
-  --bg-surface-warm: #34244d;
-  --bg-surface-elevated: #302247;
-  --ink-primary: #f7f1ff;
-  --ink-secondary: #d6cde4;
-  --ink-muted: #bbaeca;
+  --link-accent: #fcdfc3;
+  --room-panel: #211008;
+  --bg-canvas: #201109;
+  --bg-surface: #341d11;
+  --bg-surface-warm: #462817;
+  --bg-surface-elevated: #412516;
+  --ink-primary: #fef7ef;
+  --ink-secondary: #e7d0bd;
+  --ink-muted: #d0ad90;
+  --reading-panel: var(--bg-surface);
+  --notice-surface: #43291b;
+  --notice-accent: #ffc481;
+  --result-surface: #20382c;
+  --result-accent: #afe3c0;
+  --disabled-surface: #50372b;
+  --disabled-ink: #e4cdbb;
   --border-hairline: rgba(245, 241, 234, 0.1);
   --border-medium: rgba(245, 241, 234, 0.18);
 }

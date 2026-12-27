@@ -54,11 +54,11 @@ export const AICompanionPage: React.FC = () => {
           }}
           className={`flex cursor-pointer items-center gap-3 rounded-[var(--radius-md)] border p-4 text-left backdrop-blur-md transition-colors ${
             selectedTool === 'translate'
-              ? 'border-[#C6B1DF] bg-[rgba(92,72,117,0.82)] text-[var(--room-text)]'
-              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(75,48,126,0.85)]'
+              ? 'border-[#e1bb9b] bg-[rgba(112,70,45,0.82)] text-[var(--room-text)]'
+              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(112,62,32,0.85)]'
           }`}
         >
-          <Languages className="h-5 w-5 shrink-0 text-[#D5BEEB]" />
+          <Languages className="h-5 w-5 shrink-0 text-[#ebcbae]" />
           <div>
             <p className="text-sm font-semibold">Translate</p>
             <p className="text-xs text-[var(--room-muted)]/75">Bridge languages</p>
@@ -74,11 +74,11 @@ export const AICompanionPage: React.FC = () => {
           }}
           className={`flex cursor-pointer items-center gap-3 rounded-[var(--radius-md)] border p-4 text-left backdrop-blur-md transition-colors ${
             selectedTool === 'transcribe'
-              ? 'border-[#C6B1DF] bg-[rgba(92,72,117,0.82)] text-[var(--room-text)]'
-              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(75,48,126,0.85)]'
+              ? 'border-[#e1bb9b] bg-[rgba(112,70,45,0.82)] text-[var(--room-text)]'
+              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(112,62,32,0.85)]'
           }`}
         >
-          <Mic className="h-5 w-5 shrink-0 text-[#D5BEEB]" />
+          <Mic className="h-5 w-5 shrink-0 text-[#ebcbae]" />
           <div>
             <p className="text-sm font-semibold">Transcribe Voice</p>
             <p className="text-xs text-[var(--room-muted)]/75">Read spoken stories</p>
@@ -87,6 +87,7 @@ export const AICompanionPage: React.FC = () => {
 
         <button
           type="button"
+          data-room-action="summarize"
           onClick={() => {
             setSelectedTool('summarize');
             setOutput(null);
@@ -94,11 +95,11 @@ export const AICompanionPage: React.FC = () => {
           }}
           className={`flex cursor-pointer items-center gap-3 rounded-[var(--radius-md)] border p-4 text-left backdrop-blur-md transition-colors ${
             selectedTool === 'summarize'
-              ? 'border-[#C6B1DF] bg-[rgba(92,72,117,0.82)] text-[var(--room-text)]'
-              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(75,48,126,0.85)]'
+              ? 'border-[#e1bb9b] bg-[rgba(112,70,45,0.82)] text-[var(--room-text)]'
+              : 'border-[var(--room-muted)]/18 bg-[var(--room-panel)]/72 text-[var(--room-text)] hover:bg-[rgba(112,62,32,0.85)]'
           }`}
         >
-          <FileText className="h-5 w-5 shrink-0 text-[#D5BEEB]" />
+          <FileText className="h-5 w-5 shrink-0 text-[#ebcbae]" />
           <div>
             <p className="text-sm font-semibold">Memory Summary</p>
             <p className="text-xs text-[var(--room-muted)]/75">Catch up calmly</p>
@@ -107,7 +108,7 @@ export const AICompanionPage: React.FC = () => {
       </div>
 
       {/* Consent & Execution Card (Tactile Parchment) */}
-      <section className="mt-6 rounded-[var(--radius-lg)] border border-[var(--room-accent)]/35 bg-[var(--room-paper)] p-6 text-[var(--room-ink)] shadow-[var(--shadow-parchment)]">
+      <section className="mt-6 rounded-[var(--radius-lg)] border border-[var(--room-accent)]/35 bg-[var(--reading-panel)] p-4 text-[var(--ink-primary)] shadow-[var(--shadow-elevated)] sm:p-6">
         <p className="text-xs font-semibold tracking-wider text-[var(--ink-muted)] uppercase">
           {current.label}
         </p>
@@ -117,10 +118,10 @@ export const AICompanionPage: React.FC = () => {
         </div>
 
         {/* Explicit Privacy Notice & Consent */}
-        <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--accent-ochre)]/35 bg-[var(--accent-ochre-soft)] p-4">
+        <div className="mt-5 rounded-[var(--radius-md)] border border-[var(--notice-accent)]/45 bg-[var(--notice-surface)] p-4">
           <div className="flex items-start gap-3">
-            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-ochre)]" />
-            <div className="text-xs leading-relaxed text-[var(--ink-primary)]">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[var(--notice-accent)]" />
+            <div className="text-sm leading-relaxed text-[var(--ink-primary)]">
               <p className="font-semibold">Before sending to external AI</p>
               <p className="mt-1 text-[var(--ink-secondary)]">
                 This family item is currently encrypted on your device. Proceeding will decrypt
@@ -132,7 +133,7 @@ export const AICompanionPage: React.FC = () => {
                   type="checkbox"
                   checked={consentGranted}
                   onChange={(e) => setConsentGranted(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--accent-terracotta)]"
+                  className="h-5 w-5 shrink-0 accent-[var(--link-accent)]"
                 />
                 <span>I understand and want to process this item now</span>
               </label>
@@ -143,6 +144,7 @@ export const AICompanionPage: React.FC = () => {
         <div className="mt-5 flex justify-end">
           <Button
             variant="primary"
+            className="w-full sm:w-auto disabled:bg-[var(--disabled-surface)] disabled:text-[var(--disabled-ink)] disabled:opacity-100!"
             disabled={!consentGranted}
             icon={<Bot className="h-4 w-4" />}
             onClick={handleRunAI}
@@ -152,8 +154,8 @@ export const AICompanionPage: React.FC = () => {
         </div>
 
         {output && (
-          <div className="mt-6 rounded-[var(--radius-md)] border border-[var(--accent-sage)]/30 bg-[var(--accent-sage-soft)] p-4">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-sage)]">
+          <div className="mt-6 rounded-[var(--radius-md)] border border-[var(--result-accent)]/30 bg-[var(--result-surface)] p-4">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-[var(--result-accent)]">
               <CheckCircle2 className="h-4 w-4" />
               Result (only visible to you unless you choose to share)
             </p>

@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 import { useWorldStore } from '@/world/worldStore';
 import type { DestinationId } from '@/world/types';
 import { createScene } from './particleEngine';
+import { RoomBackdrop } from './RoomBackdrop';
 import { sculptures } from './sculptures';
 import './scene.css';
 
@@ -15,7 +16,7 @@ export function ParticleSlot({ className = '' }: { className?: string }) {
   const id = useContext(Destination);
   const attach = useContext(Slot);
   return <button ref={attach} type="button" className={'particle-slot ' + className}
-    aria-label={'Spin the particle ' + sculptures[id].name} disabled={reduced}
+    aria-label={'Spin the particle ' + (id === 'home' ? 'heart and family portrait' : sculptures[id].name)} disabled={reduced}
     title={reduced ? undefined : 'Drag to turn · Tap to scatter'} />;
 }
 
@@ -43,8 +44,8 @@ export function ParticleScene({ destination, paused, children }: {
 
   return (
     <>
-      <div ref={stage} className="lake-stage" data-scene={destination} aria-hidden="true">
-        <div className="lake-landscape" />
+      <div ref={stage} className="lake-stage" data-scene={destination}>
+        <RoomBackdrop destination={destination} paused={paused} reduced={reduced} />
         <div className="lake-mist" />
         <div className="lake-stars">{stars}</div>
       </div>

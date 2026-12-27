@@ -109,7 +109,7 @@ const CourtyardArch: React.FC<{
     <mesh position={position} geometry={archGeometry} castShadow receiveShadow>
       <meshStandardMaterial
         map={stoneTex}
-        color="#8d7aac"
+        color="#b5774a"
         roughness={0.82}
         metalness={0.05}
       />
@@ -197,7 +197,7 @@ const AmbientFireflies: React.FC<{ count: number; glowTex: THREE.CanvasTexture }
 
     const mat = new THREE.PointsMaterial({
       map: glowTex,
-      color: '#f5c5ff',
+      color: '#fcdbbe',
       size: 0.22,
       transparent: true,
       opacity: 0.75,
@@ -242,7 +242,7 @@ const EveningStars: React.FC<{ glowTex: THREE.CanvasTexture }> = ({ glowTex }) =
 
     const mat = new THREE.PointsMaterial({
       map: glowTex,
-      color: '#ffe6ff',
+      color: '#fef0e3',
       size: 0.28,
       transparent: true,
       opacity: 0.6,
@@ -292,7 +292,7 @@ export const CourtyardArchitecture: React.FC = () => {
         <circleGeometry args={[24, 64]} />
         <meshStandardMaterial
           map={stoneTex}
-          color="#74658f"
+          color="#8c5d3f"
           roughness={0.86}
           metalness={0.05}
         />
@@ -309,19 +309,19 @@ export const CourtyardArchitecture: React.FC = () => {
             mixStrength={22}
             roughness={0.3}
             depthScale={0.45}
-            color="#2d1b51"
+            color="#472412"
             metalness={0.55}
             mirror={0.52}
           />
         ) : (
-          <meshStandardMaterial color="#382370" roughness={0.22} metalness={0.42} />
+          <meshStandardMaterial color="#623218" roughness={0.22} metalness={0.42} />
         )}
       </mesh>
 
       {/* Carved Travertine Basin Rim */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.035, 0]}>
         <ringGeometry args={[3.35, 3.66, 64]} />
-        <meshStandardMaterial map={stoneTex} color="#a286b4" roughness={0.72} />
+        <meshStandardMaterial map={stoneTex} color="#bc845b" roughness={0.72} />
       </mesh>
 
       {/* Architectural Colonnade of Sculpted Arches */}
@@ -335,7 +335,7 @@ export const CourtyardArchitecture: React.FC = () => {
         {/* Back Courtyard Backdrop Wall behind the Arches */}
         <mesh position={[0, 2.1, -1.6]} receiveShadow>
           <boxGeometry args={[18, 4.4, 0.4]} />
-          <meshStandardMaterial map={stoneTex} color="#4b356a" roughness={0.9} />
+          <meshStandardMaterial map={stoneTex} color="#623922" roughness={0.9} />
         </mesh>
 
         {/* Warm Timber Pergola Cornice */}

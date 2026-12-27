@@ -55,7 +55,7 @@ export const CallsPage: React.FC = () => {
       </RoomIntro>
 
       {/* Group Gathering Rooms */}
-      <section aria-label="Family gathering rooms" className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <section data-room-action="group" tabIndex={-1} aria-label="Family gathering rooms" className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {FAMILY_ROOMS.map((room) => (
           <div
             key={room.id}
@@ -96,7 +96,7 @@ export const CallsPage: React.FC = () => {
 
       {/* Direct Call List */}
       <section
-        aria-label="Call a family member"
+        data-room-action="direct" tabIndex={-1} aria-label="Call a family member"
         className="mt-6 rounded-[24px] border border-white/12 bg-[var(--room-panel)]/76 p-5 text-[var(--room-text)] shadow-[0_20px_50px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-6"
       >
         <h2 className="font-display text-xl font-medium text-[var(--room-text)]">

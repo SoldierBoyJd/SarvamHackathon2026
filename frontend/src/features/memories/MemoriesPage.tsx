@@ -1,7 +1,7 @@
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import React from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -15,8 +15,10 @@ import {
 import { familyService } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
 import { useToastStore } from '@/components/feedback/Toast';
-import { MemoryExhibit } from './MemoryExhibit';
+
 import type { MemoryCategory, MemoryItem } from '@/types/domain';
+
+const MemoryExhibit = React.lazy(() => import('./MemoryExhibit').then(m => ({ default: m.MemoryExhibit })));
 
 const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'all', label: 'All Archive' },
@@ -36,7 +38,9 @@ const YEAR_META: Record<number, { subtitle: string }> = {
 export const MemoriesPage: React.FC = () => {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const {key} = useLocation();
   const memoryId = params.get('memory');
+  const openAlbum = Boolean(memoryId) || params.get('album') === 'all';
   const { pushToast } = useToastStore();
   const { data: initialMemories = [] } = useQuery({
     queryKey: ['memories'],
@@ -45,7 +49,7 @@ export const MemoriesPage: React.FC = () => {
 
   const [memories, setMemories] = React.useState<MemoryItem[]>([]);
   const [category, setCategory] = React.useState<MemoryCategory>('all');
-  const [selectedYear, setSelectedYear] = React.useState<number | null>(memoryId ? 0 : null);
+  const [selectedYear, setSelectedYear] = React.useState<number | null>(openAlbum ? 0 : null);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -65,13 +69,18 @@ export const MemoriesPage: React.FC = () => {
 
   // Apply deep links from search without clearing notes or newly added memories.
   React.useEffect(() => {
-    setSelectedYear(memoryId ? 0 : null);
+    setSelectedYear(openAlbum ? 0 : null);
     setCategory('all');
     setSearch('');
     setSearchOpen(false);
-  }, [memoryId]);
+  }, [openAlbum, key]);
 
   const isGalleryView = selectedYear === null && !search.trim();
+  const toolbar = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (isGalleryView || !toolbar.current || !window.matchMedia('(max-width: 767px)').matches) return;
+    toolbar.current.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }, [isGalleryView, key]);
 
   const yearBuckets = React.useMemo(() => {
     const map = new Map<number, { year: number; count: number; cover?: string; label: string }>();
@@ -186,12 +195,12 @@ export const MemoriesPage: React.FC = () => {
     <div className="memories-room animate-calm-enter mx-auto max-w-6xl px-4 pb-8 sm:px-8 lg:px-10">
       <div className="relative min-h-[calc(100dvh-7rem)] text-[var(--room-text)]">
         {/* Top Museum Navigation Bar */}
-        <div className="memory-toolbar flex flex-wrap items-center justify-between gap-3">
+        <div ref={toolbar} className="memory-toolbar flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => {
               if (!isGalleryView) {
-                if (memoryId) navigate('/memories', { replace: true });
+                if (openAlbum) navigate('/memories', { replace: true });
                 setSelectedYear(null);
                 setSearch('');
                 setCategory('all');
@@ -208,7 +217,7 @@ export const MemoriesPage: React.FC = () => {
               {isGalleryView
                 ? 'Memories'
                 : selectedYear === 0
-                  ? 'All Years · Full Album'
+                  ? <>Full album<span className="hidden md:inline"> · All years</span></>
                   : `All Years · ${selectedYear ?? 'Search'}`}
             </span>
           </button>
@@ -377,13 +386,15 @@ export const MemoriesPage: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <MemoryExhibit
+              <React.Suspense fallback={<p role="status">Opening the album…</p>}>
+              <MemoryExhibit key={key}
                 memories={filtered}
                 initialIndex={Math.max(0, filtered.findIndex(memory => memory.id === memoryId))}
                 onToggleOffline={toggleOfflineSave}
                 onAddNote={handleAddNote}
                 onAppreciate={handleAppreciate}
               />
+              </React.Suspense>
             )}
           </div>
         )}

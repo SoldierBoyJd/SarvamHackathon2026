@@ -110,7 +110,7 @@ export const MemoriesZone: React.FC = () => {
         position={[-1.45, 1.88, -0.3]}
         rotationY={0.26}
         phase={1.2}
-        palette={['#2d3544', '#7a5a4e', 'rgba(255, 224, 175, 0.7)']}
+        palette={['#42291c', '#7a5a4e', 'rgba(255, 224, 175, 0.7)']}
       />
       <FloatingFrame
         position={[0.05, 2.05, -0.95]}
