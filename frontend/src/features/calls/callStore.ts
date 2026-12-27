@@ -309,17 +309,17 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
     return;
   }
   try {
-    // Fire getUserMedia and ensureLiveContext in parallel — getUserMedia is the
-    // slowest step (camera warm-up) and doesn't depend on the auth context.
     timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
-    const [ctx] = await Promise.all([
-      ensureLiveContext(),
-      capture(attempt, mode === 'video', ids.length > 1),
-    ]);
+    // Resolve auth context first — it's fast (cached after first call) and we need
+    // userId to build the participant list before we know if this is a group call.
+    const ctx = await ensureLiveContext();
     if (current !== attempt) return;
     attempt.user = ctx.userId;
     const participants = [...new Set([ctx.userId, ...ids])];
     if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
+    // Capture media now that we know the participant count.
+    if (!await capture(attempt, mode === 'video', participants.length > 2)) return;
+    if (current !== attempt) return;
     const others = participants.filter(uid => uid !== ctx.userId);
     let chat = conversation;
     if (!chat && others.length === 1) chat = (await directChat(others[0])).id;
