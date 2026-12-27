@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { useWorldStore } from '@/world/worldStore';
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary';
+import { registerPush } from '@/services/pushNotifications';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,6 +60,9 @@ export const AppProviders: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('offline', syncNetworkStatus);
     };
   }, [simulatedOffline, pendingCount, setNetworkSyncState]);
+
+  // Register Web Push after mount — non-fatal if the browser blocks it.
+  React.useEffect(() => { void registerPush(); }, []);
 
   return (
     <ErrorBoundary>

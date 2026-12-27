@@ -6,8 +6,10 @@ type Signal = { type: string; peer: string; offer?: boolean; data: string };
 type Link = {
   pc: RTCPeerConnection;
   remote: Remote;
-  audio: RTCRtpSender;
-  video: RTCRtpSender;
+  // Senders are only valid after addTransceiver (offerer path).
+  // Answerer accesses senders via pc.getTransceivers() after setRemoteDescription.
+  audio: RTCRtpSender | null;
+  video: RTCRtpSender | null;
   offer: boolean;
   queue: Promise<void>;
   pending: RTCIceCandidateInit[];
@@ -212,7 +214,7 @@ export class CallTransport {
     }, delayMs);
   }
 
-  private create(id: string, offer: boolean) {
+  private create(id: string, isOfferer: boolean) {
     this.remove(id);
     const iceServers = this.call.ice_servers?.length ? this.call.ice_servers : FALLBACK_ICE;
     const pc = new RTCPeerConnection({
@@ -221,9 +223,6 @@ export class CallTransport {
       iceCandidatePoolSize: 4,
     });
     const local = this.stream;
-    const options: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
-    const audio = pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', options).sender;
-    const video = pc.addTransceiver(local.getVideoTracks()[0] ?? 'video', options).sender;
     const remote: Remote = {
       connected: false,
       stream: new MediaStream(),
@@ -232,7 +231,28 @@ export class CallTransport {
       sharing: false,
       weak: false,
     };
-    const link: Link = { pc, remote, audio, video, offer, queue: Promise.resolve(), pending: [], iceBatch: [] };
+
+    // Only the offerer creates transceivers. The answerer gets them from setRemoteDescription,
+    // then adds its local tracks via replaceTrack. This prevents duplicate m-lines and fixes
+    // one-way media — the offerer sees the answerer's tracks via ontrack because the answerer
+    // correctly fills the transceivers negotiated in the offer.
+    let audioSender: RTCRtpSender | null = null;
+    let videoSender: RTCRtpSender | null = null;
+    if (isOfferer) {
+      const opts: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
+      audioSender = pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', opts).sender;
+      videoSender = pc.addTransceiver(local.getVideoTracks()[0] ?? 'video', opts).sender;
+    }
+
+    const link: Link = {
+      pc, remote,
+      audio: audioSender,
+      video: videoSender,
+      offer: isOfferer,
+      queue: Promise.resolve(),
+      pending: [],
+      iceBatch: [],
+    };
     this.links.set(id, link);
 
     const handleState = () => {
@@ -241,8 +261,7 @@ export class CallTransport {
         pc.connectionState === 'connected' ||
         pc.iceConnectionState === 'connected' ||
         pc.iceConnectionState === 'completed';
-      const failed =
-        pc.connectionState === 'failed' || pc.iceConnectionState === 'failed';
+      const failed = pc.connectionState === 'failed' || pc.iceConnectionState === 'failed';
       const disconnected =
         pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected';
       remote.connected = connected;
@@ -258,7 +277,7 @@ export class CallTransport {
 
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.links.get(id) !== link) return;
-      // Batch ICE candidates and flush together to reduce signaling round-trips.
+      // Batch ICE candidates to reduce signaling round-trips.
       link.iceBatch.push(event.candidate);
       clearTimeout(link.iceFlush);
       link.iceFlush = window.setTimeout(() => {
@@ -267,18 +286,18 @@ export class CallTransport {
         for (const candidate of batch) this.send(id, 'ice', candidate);
       }, 20);
     };
+
     pc.ontrack = (event) => {
       if (this.links.get(id) !== link) return;
       if (!remote.stream.getTracks().some((t) => t.id === event.track.id)) {
         remote.stream.addTrack(event.track);
       }
-      // Trigger publish when the track becomes live (e.g. video enabled mid-call).
       event.track.onunmute = () => {
         if (this.links.get(id) === link) this.publish();
       };
-      // Also publish immediately so the UI can react to the new track kind.
       this.publish();
     };
+
     pc.onconnectionstatechange = handleState;
     pc.oniceconnectionstatechange = handleState;
     this.send(id, 'media', this.flags);
@@ -290,6 +309,24 @@ export class CallTransport {
     const offer = await link.pc.createOffer({ iceRestart: restart });
     await link.pc.setLocalDescription(offer);
     if (this.links.get(id) === link) this.send(id, 'offer', offer);
+  }
+
+  // After the answerer calls setRemoteDescription, attach local tracks to the
+  // transceivers the offerer created. This is what makes two-way media work.
+  private async attachLocalTracksAsAnswerer(link: Link) {
+    const local = this.stream;
+    const transceivers = link.pc.getTransceivers();
+    for (const transceiver of transceivers) {
+      const kind = transceiver.receiver.track.kind as 'audio' | 'video';
+      const track = kind === 'audio'
+        ? local.getAudioTracks()[0] ?? null
+        : local.getVideoTracks()[0] ?? null;
+      if (transceiver.sender.track !== track) {
+        await transceiver.sender.replaceTrack(track).catch(() => undefined);
+      }
+      if (kind === 'audio') link.audio = transceiver.sender;
+      else link.video = transceiver.sender;
+    }
   }
 
   private async receive(frame: Signal, link: Link) {
@@ -312,6 +349,8 @@ export class CallTransport {
       if (body.type !== type) return;
       await pc.setRemoteDescription(body);
       if (type === 'offer') {
+        // Answerer: attach local tracks to the negotiated transceivers before creating the answer.
+        await this.attachLocalTracksAsAnswerer(link);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         if (this.links.get(id) === link) this.send(id, 'answer', answer);
@@ -330,7 +369,10 @@ export class CallTransport {
   async replace(kind: 'video' | 'audio', track: MediaStreamTrack | null, stream: MediaStream) {
     this.stream = stream;
     const results = await Promise.allSettled(
-      [...this.links.values()].map((link) => link[kind].replaceTrack(track)),
+      [...this.links.values()].map((link) => {
+        const sender = link[kind];
+        return sender ? sender.replaceTrack(track) : Promise.resolve();
+      }),
     );
     if (results.some((x) => x.status === 'rejected')) this.socket?.close();
   }

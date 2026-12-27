@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     max_milli_per_clip: int = Field(default=0, ge=0)
     max_milli_per_translate: int = Field(default=0, ge=0)
     max_milli_per_summary: int = Field(default=0, ge=0)
+    vapid_private_key: SecretStr = SecretStr("")
+    vapid_public_key: str = ""
+    vapid_subject: str = "mailto:apnaa@example.com"
 
 
 cfg = Settings()

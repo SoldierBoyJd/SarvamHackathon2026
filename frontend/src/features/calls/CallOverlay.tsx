@@ -152,6 +152,8 @@ export function CallOverlay() {
     return () => { disposed = true; navigator.mediaDevices.removeEventListener('devicechange',load); };
   },[local]);
   if (!session) return null;
+  // Brief "call ended" notice shown for 2.5s before the overlay fully closes.
+  const ending = !local && !!session.id && !!call.notice;
   const incoming = status === 'incoming';
   const media = !!local || session.demo;
   const video = local?.getVideoTracks()[0];
@@ -192,7 +194,13 @@ export function CallOverlay() {
     </header>
     {!mini && <>
       <section className="call-stage">
-        {started || status === 'connecting' ?
+        {ending ? (
+          <div className="call-person calling">
+            <span>{initials(session.title)}</span>
+            <strong>{session.title}</strong>
+            <small role="status">{call.notice}</small>
+          </div>
+        ) : started || status === 'connecting' ?
           <div className="call-grid" data-count={display.length}>
             {display.map(p => <Tile name={p.name} key={p.id} peer={peers[p.id]} pinned={focus === p.id}
               pin={() => pin(focus ? '' : p.id)} status={p.state === 'incoming'?'Ringing…':started?'Reconnecting…':'Connecting…'}/>)}
@@ -203,7 +211,7 @@ export function CallOverlay() {
             <span>{initials(session.title)}</span><strong>{session.title}</strong><small role="status">{label}</small>
             {people.length > 1 && <small>{people.map(p => p.name).join(', ')}</small>}
           </div>}
-        {local && video && <div className={'call-preview' + (call.sharing?' presenting':'')}>
+        {!ending && local && video && <div className={'call-preview' + (call.sharing?' presenting':'')}>
           <Picture stream={local} mirror={!call.sharing && video.getSettings().facingMode !== 'environment'}/>
           <small>{call.sharing?'Your screen':'You'} {call.muted?'· Muted':''}</small>
         </div>}
@@ -232,7 +240,9 @@ export function CallOverlay() {
       {Object.values(peers).some(p => p.weak) && <p className="call-notice">Weak connection · Try turning off video</p>}
     </>}
     <footer>
-      {incoming ? <>{hangup}
+      {ending ? (
+        <p className="call-notice call-ended-notice" role="status">{call.notice}</p>
+      ) : incoming ? <>{hangup}
         {session.mode === 'video' && <Action name="Audio only" icon={<Mic/>} click={() => call.acceptIncomingCall(true)}/>}
         <Action name="Answer" icon={session.mode === 'video'?<Video/>:<Phone/>} click={() => call.acceptIncomingCall()} tone="answer"/>
       </> : <>

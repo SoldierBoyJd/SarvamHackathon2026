@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 from datetime import datetime
 from typing import Annotated, Literal
@@ -12,7 +13,8 @@ from .auth import Auth
 from .core import DB, Input, check
 from .devices import Envelope, bound
 from .families import PageLimit, PageOffset, permit
-from .models import Conversation, Delivery, Device, Member, Message, Operation, Participant
+from .models import Conversation, Delivery, Device, Member, Message, Operation, Participant, User
+from .push import push_to_users
 from .realtime import notify
 
 router = APIRouter()
@@ -204,6 +206,14 @@ async def push(body: Send, db: DB, s: Auth) -> Item:
     users = await audience(db, m.conversation_id)
     await db.commit()
     notify(users, m.conversation_id)
+    # Fire Web Push so users receive a notification even if the app is closed.
+    sender_name = (await db.scalar(select(User.name).where(User.id == s.user_id))) or "Family member"
+    asyncio.create_task(
+        push_to_users(
+            [uid for uid in users if uid != s.user_id],
+            {"type": "message", "title": sender_name, "body": "New message", "url": "/conversations"},
+        )
+    )
     return result
 
 

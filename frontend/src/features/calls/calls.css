@@ -64,6 +64,7 @@ body:has(.call-room[open]:not(.compact)) { overflow:hidden }
 .compact .call-round,.compact .call-action span { width:44px; height:44px }
 .compact .call-action small { display:none }
 .call-notice,.call-sound { text-align:center; font-size:.84rem; color:#ffe4be }
+.call-ended-notice { font-size:1rem; color:#ffdfc5; padding:12px 24px; background:#1f120e99; border-radius:16px }
 .call-sound { position:absolute; top:8%; left:50%; transform:translateX(-50%); z-index:3 }
 .compact .call-sound { top:auto; bottom:102% }
 .call-unlock { display:flex; align-items:center; gap:6px; background:#7a3f23; padding:10px 20px; border-radius:26px; white-space:nowrap }

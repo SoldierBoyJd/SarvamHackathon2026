@@ -77,6 +77,22 @@ function sendEnd(id: string, action: 'reject' | 'end') {
   void api.transitionCall(id, action).catch(() => undefined);
 }
 
+// Show a brief "Call ended" screen for 2.5s before fully clearing state.
+function finishWithNotice(message: string, signal = false) {
+  const attempt = current;
+  const state = read();
+  current = undefined;
+  sequence++;
+  clearTimeout(attempt?.deadline);
+  clearInterval(attempt?.sync);
+  attempt?.transport?.close();
+  stop(state.local);
+  if (signal && attempt?.id) sendEnd(attempt.id, state.session?.status === 'incoming' ? 'reject' : 'end');
+  // Keep the overlay visible briefly so the user sees the reason.
+  update({ local: null, peers: {}, switching: false, notice: message, sharing: false });
+  window.setTimeout(() => { if (!current) update(initial); }, 2500);
+}
+
 function finish(message?: string, signal = true) {
   const attempt = current;
   const state = read();
@@ -90,7 +106,6 @@ function finish(message?: string, signal = true) {
   if (signal && attempt?.id) sendEnd(attempt.id, state.session?.status === 'incoming' ? 'reject' : 'end');
   if (message) warn(message);
 }
-
 function timeout(attempt: Attempt, ms: number, message: string) {
   clearTimeout(attempt.deadline);
   attempt.deadline = window.setTimeout(() => {
@@ -242,7 +257,7 @@ async function syncCall(id?: string, state?: string) {
   const attempt = current;
   if (attempt && (!attempt.id || (id && attempt.id !== id))) return;
   if (attempt && (state === 'ended' || state === 'rejected')) {
-    finish(state === 'rejected' ? 'Call declined.' : 'Call ended.', false);
+    finishWithNotice(state === 'rejected' ? 'Call declined.' : 'Call ended.');
     return;
   }
   if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
@@ -275,7 +290,7 @@ async function syncCall(id?: string, state?: string) {
   } catch (error) {
     if (seq !== sequence || current !== attempt || !attempt) return;
     if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
-      finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.', false);
+      finishWithNotice(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.');
     }
   }
 }
@@ -294,14 +309,17 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
     return;
   }
   try {
-    const ctx = await ensureLiveContext();
+    // Fire getUserMedia and ensureLiveContext in parallel — getUserMedia is the
+    // slowest step (camera warm-up) and doesn't depend on the auth context.
+    timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
+    const [ctx] = await Promise.all([
+      ensureLiveContext(),
+      capture(attempt, mode === 'video', ids.length > 1),
+    ]);
     if (current !== attempt) return;
     attempt.user = ctx.userId;
     const participants = [...new Set([ctx.userId, ...ids])];
     if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
-    timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
-    if (!await capture(attempt, mode === 'video', participants.length > 2)) return;
-    if (current !== attempt) return;
     const others = participants.filter(uid => uid !== ctx.userId);
     let chat = conversation;
     if (!chat && others.length === 1) chat = (await directChat(others[0])).id;
