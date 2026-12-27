@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "deploy": "npm run build && cf deploy"
+    "deploy": "npm run build && node scripts/prepare-cf.mjs && cf deploy --prebuilt"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
