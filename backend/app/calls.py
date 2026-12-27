@@ -6,6 +6,7 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationError
 from sqlalchemy import select
@@ -35,8 +36,23 @@ class Signal(Input):
     target: UUID | None = None
 
 
-def ice_servers():
+async def ice_servers():
     servers = [{"urls": cfg.stun_urls}] if cfg.stun_urls else []
+    cf_token = cfg.cf_turn_api_token.get_secret_value()
+    if cfg.cf_turn_key_id and cf_token:
+        try:
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+                r = await client.post(
+                    f"https://rtc.live.cloudflare.com/v1/turn/keys/{cfg.cf_turn_key_id}/credentials/generate-ice-servers",
+                    headers={"Authorization": f"Bearer {cf_token}"},
+                    json={"ttl": 10800},
+                )
+                if r.is_success:
+                    cf_servers = r.json().get("iceServers")
+                    if isinstance(cf_servers, list) and cf_servers:
+                        return cf_servers
+        except (httpx.HTTPError, ValueError):
+            pass
     secret = cfg.turn_secret.get_secret_value()
     static_cred = cfg.turn_credential.get_secret_value()
     if cfg.turn_urls and secret:
@@ -114,7 +130,7 @@ async def describe(db, call, s, people, history=False):
             else ("ended" if mine.state == "joined" and not present(mine) else mine.state)
         )
     elif mine.state == "joined":
-        result["ice_servers"] = ice_servers()
+        result["ice_servers"] = await ice_servers()
     return result
 
 

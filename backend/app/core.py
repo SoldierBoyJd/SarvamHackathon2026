@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     turn_secret: SecretStr = SecretStr("")
     turn_username: str = ""
     turn_credential: SecretStr = SecretStr("")
+    cf_turn_key_id: str = ""
+    cf_turn_api_token: SecretStr = SecretStr("")
     supabase_url: str = ""
     jwt_audience: str = "authenticated"
     r2_account: str = ""

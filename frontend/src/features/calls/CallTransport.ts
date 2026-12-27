@@ -194,7 +194,11 @@ export class CallTransport {
   private create(id: string, offer: boolean) {
     this.remove(id);
     const iceServers = this.call.ice_servers?.length ? this.call.ice_servers : FALLBACK_ICE;
-    const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+    const pc = new RTCPeerConnection({
+      iceServers,
+      bundlePolicy: 'max-bundle',
+      iceCandidatePoolSize: 2,
+    });
     const local = this.stream;
     const options: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
     const audio = pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', options).sender;

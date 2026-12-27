@@ -62,8 +62,8 @@ def test_validate_public_jwk_rejects_private_key():
         )
 
 
-def test_ice_servers_defaults_and_static_turn(monkeypatch):
-    servers = calls.ice_servers()
+async def test_ice_servers_defaults_and_static_turn(monkeypatch):
+    servers = await calls.ice_servers()
     assert servers and any("cloudflare" in u for u in servers[0]["urls"])
     from pydantic import SecretStr
 
@@ -71,5 +71,5 @@ def test_ice_servers_defaults_and_static_turn(monkeypatch):
     monkeypatch.setattr(cfg, "turn_secret", SecretStr(""))
     monkeypatch.setattr(cfg, "turn_username", "apnaa")
     monkeypatch.setattr(cfg, "turn_credential", SecretStr("pass"))
-    turn_servers = calls.ice_servers()
+    turn_servers = await calls.ice_servers()
     assert any(s.get("username") == "apnaa" for s in turn_servers)
