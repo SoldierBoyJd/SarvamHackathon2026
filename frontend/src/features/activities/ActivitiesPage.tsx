@@ -1,8 +1,9 @@
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCircle2, Compass, HelpCircle, Mic, Send, Sparkles } from 'lucide-react';
-import { familyService } from '@/services/familyService';
+import { familyService, publishEntry, respond } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
 import { useToastStore } from '@/components/feedback/Toast';
 import type { FamilyActivity } from '@/types/domain';
@@ -11,12 +12,17 @@ type GardenTab = string; // activity id or 'ask-grandma'
 
 export const ActivitiesPage: React.FC = () => {
   const { pushToast } = useToastStore();
+  const queries = useQueryClient();
+  const home = useFamilyHome();
+  const self = home?.user.id ?? 'member-aarav';
   const { data: initialActivities = [] } = useQuery({
     queryKey: ['activities'],
     queryFn: familyService.getActivities,
   });
 
-  const [activities, setActivities] = React.useState<FamilyActivity[]>([]);
+  const activities = initialActivities;
+  const setActivities = (update: (items: FamilyActivity[]) => FamilyActivity[]) =>
+    queries.setQueryData<FamilyActivity[]>(['activities'], current => update(current ?? []));
   const [activeTab, setActiveTab] = React.useState<GardenTab>('');
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [triviaChoice, setTriviaChoice] = React.useState<string | null>(null);
@@ -24,17 +30,30 @@ export const ActivitiesPage: React.FC = () => {
     'Aaji, what did your wedding sari look like and who helped you choose it?',
   );
 
-  React.useEffect(() => {
-    if (initialActivities.length > 0 && activities.length === 0) {
-      setActivities(initialActivities);
-      setActiveTab(initialActivities[0].id);
+  async function ask() {
+    const prompt = grandmaPrompt.trim();
+    if (!prompt) return;
+    const day = new Date().toISOString().slice(0, 10);
+    const title = prompt.length > 40 ? prompt.slice(0, 39) + '…' : prompt;
+    let id = crypto.randomUUID() as string;
+    if (home) {
+      try { id = (await publishEntry('activities', 'daily_question', day, { title, prompt })).id; }
+      catch { pushToast('Could not post this question.', 'warning'); return; }
     }
-  }, [initialActivities, activities.length]);
+    setActivities(prev => [{ id, title, prompt, kind: 'daily_question', dueLabel: day,
+      subtitle: 'Open for family', participantIds: [self], responses: [], userParticipated: false }, ...prev]);
+    setActiveTab(id);
+    setGrandmaPrompt('');
+    pushToast('Question added to activities.', 'success');
+  }
 
-  const submitResponse = (activityId: string) => {
+  const submitResponse = async (activityId: string) => {
     const text = (drafts[activityId] ?? '').trim();
     if (!text) return;
-
+    if (home) {
+      try { await respond('activities', activityId, { text }); }
+      catch { pushToast('Could not save your answer.', 'warning'); return; }
+    }
     setActivities((prev) =>
       prev.map((act) =>
         act.id === activityId
@@ -45,8 +64,8 @@ export const ActivitiesPage: React.FC = () => {
                 ...act.responses,
                 {
                   id: `resp-${Date.now()}`,
-                  memberId: 'member-aarav',
-                  memberName: 'Aarav',
+                  memberId: self,
+                  memberName: home?.user.name || (home ? 'You' : 'Aarav'),
                   relationshipLabel: 'You',
                   answerText: text,
                   createdAt: 'Just now',
@@ -74,7 +93,7 @@ export const ActivitiesPage: React.FC = () => {
         className="mt-6 flex flex-wrap gap-2"
       >
         {activities.map((act) => {
-          const isActive = activeTab === act.id;
+          const isActive = (activeTab || activities[0]?.id) === act.id;
           return (
             <button
               key={act.id} data-room-action={act.id}
@@ -113,23 +132,22 @@ export const ActivitiesPage: React.FC = () => {
           }`}
         >
           <Mic className="h-3.5 w-3.5" />
-          <span>Ask Grandma</span>
+          <span>Ask a question</span>
         </button>
       </div>
 
       {/* Focused Activity Stage */}
-      {activeTab === 'ask-grandma' ? (
+      {activeTab === 'ask-grandma' || !activities.length ? (
         <section className="mt-6 rounded-[24px] border border-[#A9D1BE]/30 bg-[var(--room-panel)]/82 p-6 text-[var(--room-text)] shadow-[0_24px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl sm:p-8">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3B6654]/40 px-3 py-1 text-xs font-semibold tracking-wider text-[#A9D1BE] uppercase">
             <Mic className="h-3.5 w-3.5" />
-            Ask Grandma · Guided Voice Prompt
+            Family question
           </span>
           <h2 className="font-display mt-3 text-2xl font-medium text-[var(--room-text)] sm:text-3xl">
-            Send a gentle question for Aaji to answer in her own voice
+            What would you like to ask your family?
           </h2>
           <p className="mt-1.5 text-sm text-[var(--room-muted)]/80">
-            She will see a large, calm record button on her home screen whenever she feels like
-            sharing.
+            Everyone in this home can respond here.
           </p>
 
           <div className="mt-5 rounded-[18px] border border-[var(--room-accent)]/35 bg-[var(--room-paper)] p-5 text-[var(--room-ink)] shadow-inner">
@@ -137,7 +155,7 @@ export const ActivitiesPage: React.FC = () => {
               htmlFor="grandma-prompt-input"
               className="block text-[11px] font-semibold tracking-wider text-[var(--room-ink)] uppercase"
             >
-              Your Question for Aaji
+              Your question
             </label>
             <textarea
               id="grandma-prompt-input"
@@ -150,12 +168,9 @@ export const ActivitiesPage: React.FC = () => {
               <Button
                 variant="sage"
                 icon={<Compass className="h-4 w-4" />}
-                onClick={() => {
-                  if (!grandmaPrompt.trim()) return;
-                  pushToast('Prompt sent gently to Aaji’s home screen.', 'success');
-                }}
+                onClick={ask}
               >
-                Send Prompt to Aaji
+                Share question
               </Button>
             </div>
           </div>
@@ -226,6 +241,8 @@ export const ActivitiesPage: React.FC = () => {
                         </span>
                         <span className="text-[var(--room-ink)]">{resp.createdAt}</span>
                       </div>
+                      {resp.photoUrl && <img src={resp.photoUrl} alt="Shared response" className="mt-3 max-h-72 rounded-lg" />}
+                      {resp.voiceUrl && <audio controls src={resp.voiceUrl} className="mt-3 w-full" />}
                       <p className="mt-2 font-display text-xl leading-snug text-[var(--room-ink)]">
                         “{resp.answerText}”
                       </p>

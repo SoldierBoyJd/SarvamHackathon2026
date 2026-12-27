@@ -53,6 +53,7 @@ export interface MessageAttachment {
 }
 
 export interface ChatMessage {
+  operationId?: string;
   id: string;
   conversationId: string;
   senderId: string;
@@ -142,6 +143,7 @@ export interface FamilyActivity {
     relationshipLabel: string;
     answerText: string;
     photoUrl?: string;
+    voiceUrl?: string;
     createdAt: string;
   }>;
   userParticipated: boolean;

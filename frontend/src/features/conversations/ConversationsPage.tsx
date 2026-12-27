@@ -1,7 +1,9 @@
+import { useAttachment } from './useAttachment';
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { useCompactChat } from './useCompactChat';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -84,7 +86,16 @@ const DeliveryBadge: React.FC<{
 
 export const ConversationsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedId = searchParams.get('thread') ?? 'conv-kitchen-table';
+  const { data: conversations = [], isLoading: loadingConversations } = useQuery({
+    queryKey: ['conversations'],
+    queryFn: familyService.getConversations,
+  });
+
+  const home = useFamilyHome();
+  const selfId = home?.user.id ?? CURRENT_USER_ID;
+  const selfName = home?.user.name || (home ? 'You' : 'Aarav');
+  const selectedId = conversations.find(c => c.id === searchParams.get('thread'))?.id ?? conversations[0]?.id ?? '';
+  const { attachment, setAttachment, recording, record, picker, choose } = useAttachment(selectedId);
   const mobileShowThread = Boolean(searchParams.get('thread'));
   const inThread = useCompactChat() && mobileShowThread;
   const chat = React.useRef<HTMLDivElement>(null);
@@ -125,13 +136,9 @@ export const ConversationsPage: React.FC = () => {
   const { startOutgoingCall } = useCallStore();
   const { pushToast } = useToastStore();
 
-  const { data: conversations = [], isLoading: loadingConversations } = useQuery({
-    queryKey: ['conversations'],
-    queryFn: familyService.getConversations,
-  });
-
   const { data: fetchedMessages = [] } = useQuery({
     queryKey: ['messages', selectedId],
+    enabled: !!selectedId,
     queryFn: () => familyService.getMessages(selectedId),
   });
 
@@ -141,7 +148,8 @@ export const ConversationsPage: React.FC = () => {
     const extras = localMessagesByThread[selectedId] ?? [];
     const byId = new Map<string, ChatMessage>();
     for (const m of fetchedMessages) byId.set(m.id, m);
-    for (const m of extras) byId.set(m.id, m);
+    const sent = new Set(fetchedMessages.map(m => m.operationId));
+    for (const m of extras) if (!sent.has(m.id)) byId.set(m.id, m);
     return Array.from(byId.values());
   }, [fetchedMessages, localMessagesByThread, selectedId]);
 
@@ -177,7 +185,7 @@ export const ConversationsPage: React.FC = () => {
 
   // Synchronize queued offline messages when returning online
   React.useEffect(() => {
-    if (simulatedOffline || !navigator.onLine) return;
+    if (home || simulatedOffline || !navigator.onLine) return;
     const queued = messages.filter((m) => m.deliveryState === 'queued_offline');
     if (queued.length === 0) return;
 
@@ -211,15 +219,16 @@ export const ConversationsPage: React.FC = () => {
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    const text = draft.trim();
+    const text = draft.trim() || (attachment ? attachment.type === 'voice' ? 'Voice note' : 'Photo' : '');
     if (!text || !activeConversation) return;
 
     const isOffline = simulatedOffline || !navigator.onLine;
     const newMsg: ChatMessage = {
-      id: `local-${Date.now()}`,
+      id: crypto.randomUUID(),
+      attachments: attachment ? [attachment] : undefined,
       conversationId: activeConversation.id,
-      senderId: CURRENT_USER_ID,
-      senderName: 'Aarav',
+      senderId: selfId,
+      senderName: selfName,
       text,
       createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       deliveryState: isOffline ? 'queued_offline' : 'sending',
@@ -241,60 +250,30 @@ export const ConversationsPage: React.FC = () => {
     }));
     setDraft('');
     setReplyingTo(null);
-    if (isOffline) {
-      await familyService.saveLocalMessage(newMsg);
-      setPendingCount(1);
-      setNetworkSyncState('offline');
-      pushToast('Offline: message saved locally and queued.', 'warning');
-    } else if (isLiveSession()) {
-      try {
-        const sent = await familyService.sendLiveMessage(activeConversation.id, text);
-        setLocalMessagesByThread((prev) => ({
-          ...prev,
-          [activeConversation.id]: (prev[activeConversation.id] ?? []).map((m) =>
-            m.id === newMsg.id ? sent : m,
-          ),
-        }));
-      } catch {
-        updateMessageState(newMsg.id, 'failed');
-        pushToast('Could not send message. Please retry.', 'warning');
-      }
-    } else {
-      await familyService.saveLocalMessage(newMsg);
-      setTimeout(() => updateMessageState(newMsg.id, 'synchronizing'), 350);
-      setTimeout(() => updateMessageState(newMsg.id, 'delivered'), 1100);
-    }
+    setAttachment(undefined);
+    await deliver(newMsg, isOffline);
   };
 
-  const handleQuickVoiceNote = () => {
-    if (!activeConversation) return;
-    const isOffline = simulatedOffline || !navigator.onLine;
-    const newMsg: ChatMessage = {
-      id: `voice-${Date.now()}`,
-      conversationId: activeConversation.id,
-      senderId: CURRENT_USER_ID,
-      senderName: 'Aarav',
-      text: 'Recorded a quick voice note for the family.',
-      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      deliveryState: isOffline ? 'queued_offline' : 'delivered',
-      encrypted: true,
-      attachments: [
-        {
-          id: `att-${Date.now()}`,
-          type: 'voice',
-          durationSeconds: 18,
-          caption: 'Voice note',
-          downloadedOffline: true,
-        },
-      ],
-      reactions: [],
-    };
-    setLocalMessagesByThread((prev) => ({
-      ...prev,
-      [activeConversation.id]: [...(prev[activeConversation.id] ?? []), newMsg],
-    }));
-    pushToast(isOffline ? 'Voice note saved offline.' : 'Voice note sent.', 'success');
-  };
+  async function deliver(message: ChatMessage, offline: boolean) {
+    const id = message.conversationId;
+    try {
+      const saved = isLiveSession()
+        ? await familyService.sendLiveMessage(message, offline)
+        : { ...message, deliveryState: offline ? 'queued_offline' as const : 'delivered' as const };
+      if (!home) await familyService.saveLocalMessage(saved);
+      setLocalMessagesByThread(prev => ({
+        ...prev, [id]: (prev[id] ?? []).map(m => m.id === message.id ? saved : m),
+      }));
+      if (offline) {
+        setPendingCount(1);
+        setNetworkSyncState('offline');
+        pushToast('Saved on this device until you reconnect.', 'info');
+      }
+    } catch {
+      updateMessageState(message.id, 'failed');
+      pushToast('Message not confirmed. Retry when connected.', 'warning');
+    }
+  }
 
   const handleToggleReaction = (msgId: string, emoji: string) => {
     setLocalMessagesByThread((prev) => {
@@ -304,13 +283,13 @@ export const ConversationsPage: React.FC = () => {
         [selectedId]: existing.map((m) => {
           if (m.id !== msgId) return m;
           const already = m.reactions.some(
-            (r) => r.memberId === CURRENT_USER_ID && r.emoji === emoji,
+            (r) => r.memberId === selfId && r.emoji === emoji,
           );
           return {
             ...m,
             reactions: already
-              ? m.reactions.filter((r) => !(r.memberId === CURRENT_USER_ID && r.emoji === emoji))
-              : [...m.reactions, { emoji, memberId: CURRENT_USER_ID, memberName: 'Aarav' }],
+              ? m.reactions.filter((r) => !(r.memberId === selfId && r.emoji === emoji))
+              : [...m.reactions, { emoji, memberId: selfId, memberName: selfName }],
           };
         }),
       };
@@ -361,6 +340,7 @@ export const ConversationsPage: React.FC = () => {
                 title="No conversations found"
                 description={searchQuery.trim() ? `No rooms match “${searchQuery}”.` : 'Start a private family room to begin chatting.'}
               />
+              {home && <Link className="glass-link" to="/family">Choose a family member</Link>}
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -476,7 +456,7 @@ export const ConversationsPage: React.FC = () => {
             {/* Messages Area */}
             <div ref={messageList} className="message-scroll flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
               {messages.map((msg) => {
-                const isSelf = msg.senderId === CURRENT_USER_ID;
+                const isSelf = msg.senderId === selfId;
                 const isVoicePlaying = playingVoiceId === msg.id;
 
                 return (
@@ -553,7 +533,8 @@ export const ConversationsPage: React.FC = () => {
                             </figure>
                           )}
 
-                          {att.type === 'voice' && (
+                          {att.type === 'voice' && att.url && <audio controls preload="metadata" src={att.url} className="w-full max-w-full" />}
+                          {att.type === 'voice' && !att.url && (
                             <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--accent-plum)]/20 bg-[var(--accent-plum-soft)] px-3.5 py-2.5">
                               <button
                                 type="button"
@@ -607,7 +588,7 @@ export const ConversationsPage: React.FC = () => {
                           {isSelf && (
                             <DeliveryBadge
                               state={msg.deliveryState}
-                              onRetry={() => updateMessageState(msg.id, 'delivered')}
+                              onRetry={() => void deliver(msg, simulatedOffline || !navigator.onLine)}
                             />
                           )}
                         </div>
@@ -677,6 +658,14 @@ export const ConversationsPage: React.FC = () => {
               </div>
             )}
 
+            {attachment && <div className="flex items-center justify-between gap-3 px-4 py-2">
+              {attachment.type === 'photo' ? <img src={attachment.url} className="h-16 rounded-lg" alt="Photo preview" />
+                : <audio className="min-w-0" controls src={attachment.url} />}
+              <button type="button" aria-label="Remove attachment" onClick={() => setAttachment(undefined)}><X /></button>
+            </div>}
+            <input hidden type="file" accept="image/*" ref={picker} onChange={e => {
+              void choose(e.target.files?.[0]); e.target.value = '';
+            }} />
             {/* Composer */}
             <form
               onSubmit={handleSendMessage}
@@ -684,18 +673,17 @@ export const ConversationsPage: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={handleQuickVoiceNote}
-                aria-label="Send quick voice note"
+                onClick={record}
+                aria-label={recording ? 'Stop recording' : 'Record voice note'}
                 title="Record a voice note"
                 className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full text-[var(--room-muted)] hover:bg-white/10"
               >
-                <Mic className="h-5 w-5" />
+                <Mic className={recording ? 'h-5 w-5 animate-pulse text-red-400' : 'h-5 w-5'} />
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  pushToast('Photo picker ready — select from your family album.', 'info')
-                }
+                onClick={() => picker.current?.click()}
+                disabled={recording}
                 aria-label="Attach photo"
                 className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full text-[var(--room-muted)] hover:bg-white/10"
               >
@@ -705,7 +693,7 @@ export const ConversationsPage: React.FC = () => {
                 Write a message
               </label>
               <input
-                id="chat-composer"
+                id="chat-composer" maxLength={1800}
                 type="text"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
@@ -718,7 +706,7 @@ export const ConversationsPage: React.FC = () => {
               />
               <button
                 type="submit"
-                disabled={!draft.trim()}
+                disabled={recording || (!draft.trim() && !attachment)}
                 aria-label="Send message"
                 className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-[var(--room-accent)] to-[var(--accent-terracotta)] text-white shadow transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               >

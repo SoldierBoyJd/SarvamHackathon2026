@@ -1,3 +1,4 @@
+import { FamilyGate } from '@/features/families/FamilyGate';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useWorldStore } from '@/world/worldStore';
@@ -145,7 +146,7 @@ function SessionRoutes() {
   const from = state?.from;
   const destination = typeof from === 'string' &&
     /^\/(?:conversations|calls|memories|activities|together|family|ai-companion|settings)?(?:[?#]|$)/.test(from) ? from : '/';
-  const signedIn = session.kind === 'member' || session.kind === 'demo';
+  const rooms = session.kind === 'member' ? <FamilyGate><SceneRoutes /></FamilyGate> : <SceneRoutes />;
   return <Routes>
     {(['login', 'signup', 'forgot-password', 'check-email', 'reset-password'] as const).map(page =>
       <Route key={page} path={'/' + page} element={session.kind === 'member'
@@ -153,7 +154,7 @@ function SessionRoutes() {
     <Route path="/register" element={<Navigate to="/signup" replace />} />
     <Route path="/sign-in" element={<Navigate to="/login" replace />} />
     <Route path="/sign-up" element={<Navigate to="/signup" replace />} />
-    <Route path="*" element={signedIn ? <SceneRoutes /> :
+    <Route path="*" element={session.kind === 'member' || session.kind === 'demo' ? rooms :
       <Navigate to="/login" state={{ from: pathname + search + hash }} replace />} />
   </Routes>;
 }

@@ -1,6 +1,19 @@
 from app.auth import cookie
 
 
+async def test_join_without_creating_a_home(clients):
+    owner, guest, other = [await clients() for _ in range(3)]
+    home = (await owner.post("families", json={"name": "Garden House"})).json()
+    await owner.post(f"families/{home['id']}/invitations", json={"recipient": guest.uid})
+    assert (await guest.get("families")).json() == []
+    assert (await other.get("invitations")).json() == []
+    invite, = (await guest.get("invitations")).json()
+    assert invite["family_name"] == home["name"]
+    assert (await guest.post(f"invitations/{invite['id']}/accept")).is_success
+    assert (await guest.get("families")).json() == [home]
+    assert (await guest.get("invitations")).json() == []
+
+
 async def test_family(group):
     a, b, c, fid = group
     path = "families/" + fid + "/members"

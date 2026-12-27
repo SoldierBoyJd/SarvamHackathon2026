@@ -39,3 +39,12 @@ async def test_content(group, monkeypatch):
     assert (await b.post(path + "/responses", json=envelope)).is_success
     assert (await a.post(path + "/complete")).is_success
     assert (await b.post(path + "/responses", json=envelope)).status_code == 409
+    for section, kind, count in [("events", "gathering", 1), ("memories", "everyday", 2)]:
+        entry = await a.post(f"families/{fid}/{section}", json=dict(draft, kind=kind))
+        assert not entry.json()["has_responses"]
+        path = f"{section}/{entry.json()['id']}/responses"
+        for _ in range(2):
+            assert (await b.post(path, json=envelope)).is_success
+        assert len((await a.get(path)).json()) == count
+        assert (await b.get(f"{section}/{entry.json()['id']}")).json()["has_responses"]
+        assert (await c.get(path)).status_code == 404

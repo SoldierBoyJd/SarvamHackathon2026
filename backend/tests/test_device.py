@@ -17,7 +17,9 @@ async def register(c):
 async def test_devices(group):
     a, b, c, fid = group
     for client in (a, b, c):
+        assert (await client.get("devices/current")).json() is None
         await register(client)
+        assert (await client.get("devices/current")).json()["id"] == client.did
     d = "devices/" + a.did
     path = f"families/{fid}/{d}/claim"
     data = {"protocol": "mls10", "data": binary()}

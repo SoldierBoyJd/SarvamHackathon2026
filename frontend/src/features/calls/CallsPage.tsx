@@ -1,3 +1,4 @@
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -44,7 +45,9 @@ export const CallsPage: React.FC = () => {
     queryFn: familyService.getMembers,
   });
 
-  const callableMembers = members.filter((m) => m.id !== 'member-aarav');
+  const home = useFamilyHome();
+  const selfId = home?.user.id ?? 'member-aarav';
+  const callableMembers = members.filter((m) => m.id !== selfId);
 
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
@@ -52,12 +55,12 @@ export const CallsPage: React.FC = () => {
         description="Start a quiet voice call or gather everyone around the Kitchen Table.">
         <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#9FD1B9]/30 bg-[#3B6654]/25 px-3 py-1.5 text-xs font-medium text-[#A9D1BE]">
           <ShieldCheck className="h-3.5 w-3.5" />
-          End-to-end encrypted audio & video
+          {home ? 'Direct family calls' : 'Demo calls'}
         </span>
       </RoomIntro>
 
       {/* Group Gathering Rooms */}
-      <section data-room-action="group" tabIndex={-1} aria-label="Family gathering rooms" className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {!home && <section data-room-action="group" tabIndex={-1} aria-label="Family gathering rooms" className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {FAMILY_ROOMS.map((room) => (
           <div
             key={room.id}
@@ -94,7 +97,7 @@ export const CallsPage: React.FC = () => {
             </div>
           </div>
         ))}
-      </section>
+      </section>}
 
       {/* Direct Call List */}
       <section
@@ -150,7 +153,7 @@ export const CallsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    startOutgoingCall('voice', member.preferredName, ['member-aarav', member.id])
+                    startOutgoingCall('voice', member.preferredName, [selfId, member.id])
                   }
                   className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-[var(--room-text)] transition hover:bg-white/18"
                 >
@@ -160,7 +163,7 @@ export const CallsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() =>
-                    startOutgoingCall('video', member.preferredName, ['member-aarav', member.id])
+                    startOutgoingCall('video', member.preferredName, [selfId, member.id])
                   }
                   className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-terracotta)] px-3.5 text-xs font-medium text-white transition hover:bg-[var(--accent-terracotta-hover)]"
                 >

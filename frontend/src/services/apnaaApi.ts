@@ -1,5 +1,4 @@
 import Dexie, { type Table } from 'dexie';
-import { getOrCreateDevicePublicIdentity } from '@/crypto/e2eeAdapter';
 import type { Conversation } from '@/types/domain';
 
 // Live traffic has a separate database. The demo queue contains plaintext.
@@ -46,7 +45,9 @@ export interface DeviceRecord {
   platform: string;
   public_identity: string;
 }
+export type Section = 'events' | 'activities' | 'memories';
 export interface EntryView {
+  has_responses?: boolean;
   id: string;
   author_id: string;
   version: number;
@@ -65,6 +66,13 @@ export interface CallInfo {
   recipient: string;
   expires: string;
   state: string;
+}
+export interface InvitationRecord {
+  id: string;
+  family_id: string;
+  recipient: string;
+  state: string;
+  expires: string;
 }
 
 export interface TranslateResult {
@@ -86,11 +94,26 @@ export interface LiveContext {
 }
 
 let liveActive = false;
-let cachedContext: LiveContext | null = null;
+let selection: { user: Profile; familyId: string } | null = null;
+let pendingContext: Promise<LiveContext> | undefined;
+
+export function selectFamily(user: Profile, familyId: string | null) {
+  selection = familyId ? { user, familyId } : null;
+  pendingContext = undefined;
+}
+
+async function allPages<T>(path: string) {
+  const items: T[] = [];
+  for (;;) {
+    const page = await request<T[]>(path + '?limit=50&offset=' + items.length);
+    items.push(...page);
+    if (page.length < 50) return items;
+  }
+}
 
 export function setLiveSessionActive(active: boolean) {
   liveActive = active;
-  if (!active) cachedContext = null;
+  if (!active) { selection = null; pendingContext = undefined; }
 }
 
 export function isLiveSession() {
@@ -126,9 +149,14 @@ export const apnaaApi = {
   me: () => request<Profile>('auth/me'),
   rename: (name: string) => request<Profile>('auth/me', { name }, 'PATCH'),
   logout: () => request<boolean>('auth/logout', {}),
-  families: () => request<Profile[]>('families'),
+  families: () => allPages<Profile>('families'),
   createFamily: (name: string) => request<Profile>('families', { name }),
   members: (id: string) => request<Member[]>('families/' + encodeURIComponent(id) + '/members'),
+  inviteMember: (familyId: string, recipient: string) =>
+    request<InvitationRecord>(`families/${encodeURIComponent(familyId)}/invitations`, { recipient }),
+  invitations: () => allPages<InvitationRecord & { family_name?: string }>('invitations'),
+  decideInvitation: (invitationId: string, decision: 'accept' | 'reject' | 'revoke') =>
+    request<InvitationRecord>(`invitations/${encodeURIComponent(invitationId)}/${decision}`, {}),
   conversations: (id: string) => request<Chat[]>('conversations?family_id=' + encodeURIComponent(id)),
   createConversation: (familyId: string, kind: Conversation['kind'], participantIds: string[]) =>
     request<Chat>('conversations', { family_id: familyId, kind, participant_ids: participantIds }),
@@ -139,16 +167,30 @@ export const apnaaApi = {
   sendMessage: (conversationId: string, op: SendOperation) =>
     request<ServerMessage>(`conversations/${encodeURIComponent(conversationId)}/messages`, op),
   devices: () => request<DeviceRecord[]>('devices'),
+  currentDevice: () => request<DeviceRecord | null>('devices/current'),
   register: (name: string, platform: string, publicIdentity: string) =>
     request<DeviceRecord>('devices/register', { name, platform, public_identity: publicIdentity }),
   revokeDevice: (deviceId: string) => request<boolean>(`devices/${encodeURIComponent(deviceId)}/revoke`, {}),
-  entries: (familyId: string, section: 'memories' | 'activities' | 'events') =>
-    request<EntryView[]>(`families/${encodeURIComponent(familyId)}/${section}`),
+  async entries(familyId: string, section: Section) {
+    const path = `families/${encodeURIComponent(familyId)}/${section}?limit=50`;
+    const items: EntryView[] = [];
+    for (;;) {
+      const last = items.at(-1);
+      const page = await request<EntryView[]>(path + (last ? '&before=' + encodeURIComponent(last.id) : ''));
+      items.push(...page);
+      if (page.length < 50) return items;
+    }
+  },
   createEntry: (
     familyId: string,
     section: 'memories' | 'activities' | 'events',
     body: { kind: string; day: string; protocol: 'mls10'; ciphertext: string; attachment_ids?: string[] },
   ) => request<EntryView>(`families/${encodeURIComponent(familyId)}/${section}`, body),
+  respond: (section: Section, id: string, ciphertext: string) =>
+    request<string>(section + '/' + encodeURIComponent(id) + '/responses', { protocol: 'mls10', ciphertext }),
+  responses: (section: Section, id: string) =>
+    allPages<{ id: string; author_id: string; created_at: string; ciphertext: string }>(
+      section + '/' + encodeURIComponent(id) + '/responses'),
   completeActivity: (id: string) => request<boolean>(`activities/${encodeURIComponent(id)}/complete`, {}),
   startCall: (conversationId: string, mode: 'voice' | 'video') =>
     request<CallInfo>('calls', { conversation_id: conversationId, mode }),
@@ -181,25 +223,46 @@ export const apnaaApi = {
 };
 
 export async function ensureLiveContext(): Promise<LiveContext> {
-  if (cachedContext) return cachedContext;
-  const profile = await apnaaApi.me();
-  let families = await apnaaApi.families();
-  if (!families.length) {
-    families = [await apnaaApi.createFamily('Our Family')];
-  }
-  const publicIdentity = getOrCreateDevicePublicIdentity();
-  const existingDevices = await apnaaApi.devices();
-  let device = existingDevices.find(d => d.public_identity === publicIdentity) ?? existingDevices[0];
+  const current = selection;
+  if (!liveActive || !current) throw new Error('Choose a family first.');
+  // Share device lookup between concurrent room queries, scoped to this selection.
+  pendingContext ??= prepareContext(current).catch(error => {
+    if (current === selection) pendingContext = undefined;
+    throw error;
+  });
+  return pendingContext;
+}
+
+async function prepareContext(current: NonNullable<typeof selection>): Promise<LiveContext> {
+  const { user: profile, familyId } = current;
+  let device = await apnaaApi.currentDevice();
   if (!device) {
-    device = await apnaaApi.register('Web Browser', navigator.platform || 'web', publicIdentity);
+    const identity = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    try {
+      device = await apnaaApi.register('Web Browser', navigator.platform || 'web', identity);
+    } catch (error) {
+      // A second tab may have bound this session concurrently.
+      if (!(error instanceof ApiError && error.status === 409)) throw error;
+      device = await apnaaApi.currentDevice();
+      if (!device) throw error;
+    }
   }
-  cachedContext = {
+  if (device.user_id !== profile.id) throw new Error('Account changed. Reload Apnaa.');
+  if (current !== selection) throw new Error('Family changed.');
+  return {
     userId: profile.id,
     userName: profile.name,
-    familyId: families[0].id,
+    familyId,
     deviceId: device.id,
   };
-  return cachedContext;
+}
+
+export async function directChat(target: string) {
+  const { userId, familyId } = await ensureLiveContext();
+  if (!target || target === userId) throw new Error('Select another family member.');
+  const chats = await apnaaApi.conversations(familyId);
+  return chats.find(c => c.kind === 'direct' && !c.archived && c.participant_ids.includes(target)
+    && c.participant_ids.includes(userId)) ?? apnaaApi.createConversation(familyId, 'direct', [userId, target]);
 }
 
 export class EncryptedQueue extends Dexie {
@@ -267,24 +330,34 @@ export class EncryptedQueue extends Dexie {
   // Invoke after the encrypted manifest has its own durable server acknowledgement.
   async confirmMedia(id: string) { await this.uploads.delete(id); }
 
-  async enqueue(conversationId: string, envelope: Envelope) {
-    return this.pending.add({
-      operation_id: crypto.randomUUID(), operation_type: 'message.send', schema_version: 1,
-      resource_id: conversationId, device_id: this.deviceId, client_timestamp: new Date().toISOString(),
-      payload: { ciphertext: envelope.ciphertext, protocol: envelope.protocol },
+  async enqueue(conversationId: string, envelope: Envelope, id: string = crypto.randomUUID()) {
+    return this.transaction('rw', this.pending, async () => {
+      if (!await this.pending.get(id)) await this.pending.add({
+        operation_id: id, operation_type: 'message.send', schema_version: 1,
+        resource_id: conversationId, device_id: this.deviceId, client_timestamp: new Date().toISOString(),
+        payload: envelope,
+      });
+      return id;
     });
   }
 
+  async deliver(id: string) {
+    const op = await this.pending.get(id);
+    if (!op) return;
+    const ack = await apnaaApi.sendMessage(op.resource_id, op);
+    if (ack.operation_id !== op.operation_id || ack.device_id !== this.deviceId ||
+        ack.conversation_id !== op.resource_id) throw new Error('ack_mismatch');
+    await this.transaction('rw', this.inbox, this.pending, async () => {
+      await this.inbox.put(ack);
+      await this.pending.delete(op.operation_id);
+    });
+    return ack;
+  }
+
   async flush() {
-    for (const op of await this.pending.orderBy('client_timestamp').limit(30).toArray()) {
-      const ack = await request<ServerMessage>('sync/push', op);
-      if (ack.operation_id !== op.operation_id || ack.device_id !== this.deviceId ||
-          ack.conversation_id !== op.resource_id) throw new Error('ack_mismatch');
-      await this.transaction('rw', this.inbox, this.pending, async () => {
-        await this.inbox.put(ack);
-        await this.pending.delete(op.operation_id);
-      });
-    }
+    const items = await this.pending.orderBy('client_timestamp').toArray();
+    for (const op of items) await this.deliver(op.operation_id);
+    return items.length;
   }
 
   async pullPage() {

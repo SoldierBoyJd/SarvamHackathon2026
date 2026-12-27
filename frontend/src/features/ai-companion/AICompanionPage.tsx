@@ -27,6 +27,25 @@ const SAMPLE_INPUTS: Record<AITool, { label: string; sample: string; result: str
   },
 };
 
+async function pcm16(file: File) {
+  if (file.size > 12 * 1024 * 1024) throw new Error('Choose an audio file smaller than 12 MB.');
+  const decoder = new OfflineAudioContext(1, 1, 16000);
+  const audio = await decoder.decodeAudioData(await file.arrayBuffer());
+  if (audio.duration > 30) throw new Error('Choose a recording up to 30 seconds long.');
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  const bytes = new Uint8Array(audio.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < audio.length; i++) {
+    const sample = channels.reduce((sum, channel) => sum + channel[i], 0) / channels.length;
+    view.setInt16(i * 2, Math.round(Math.min(1, Math.max(-1, sample)) * 32767), true);
+  }
+  let data = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    data += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  }
+  return btoa(data);
+}
+
 export const AICompanionPage: React.FC = () => {
   const [selectedTool, setSelectedTool] = React.useState<AITool>('translate');
   const [consentGranted, setConsentGranted] = React.useState(false);
@@ -35,9 +54,19 @@ export const AICompanionPage: React.FC = () => {
   const [liveError, setLiveError] = React.useState('');
 
   const current = SAMPLE_INPUTS[selectedTool];
+  const live = isLiveSession();
+  const [text, setText] = React.useState('');
+  const [audio, setAudio] = React.useState<File>();
+  const [language, setLanguage] = React.useState<'en-IN' | 'mr-IN' | 'hi-IN' | 'gu-IN' | 'ta-IN'>('en-IN');
+  const missing = live && (selectedTool === 'transcribe' ? !audio : !text.trim());
+  function resetConsent() {
+    setConsentGranted(false);
+    setOutput(null);
+    setLiveError('');
+  }
 
   const handleRunAI = async () => {
-    if (!consentGranted || busy) return;
+    if (missing || !consentGranted || busy) return;
     setLiveError('');
     if (!isLiveSession()) {
       setOutput(current.result);
@@ -53,24 +82,27 @@ export const AICompanionPage: React.FC = () => {
       if (selectedTool === 'translate') {
         const res = await apnaaApi.translate({
           ...base,
-          target_language_code: 'en-IN',
-          text: current.sample,
+          target_language_code: language,
+          text: text.trim(),
         });
         setOutput(res.translated_text);
       } else if (selectedTool === 'summarize') {
         const res = await apnaaApi.summarize({
           ...base,
-          language: 'en-IN',
-          text: current.sample,
+          language,
+          text: text.trim(),
         });
         setOutput(res.summary);
       } else {
-        setLiveError('Live voice transcription requires a recorded 16kHz PCM16 audio clip.');
+        if (!audio) return;
+        const res = await apnaaApi.transcribe({ ...base, language, pcm16: await pcm16(audio) });
+        setOutput(res.transcript);
       }
     } catch (err) {
       setLiveError(err instanceof Error ? err.message : 'AI request failed');
     } finally {
       setBusy(false);
+      setConsentGranted(false);
     }
   };
 
@@ -84,6 +116,8 @@ export const AICompanionPage: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            if (busy) return;
+            setText(''); setAudio(undefined); setLiveError('');
             setSelectedTool('translate');
             setOutput(null);
             setConsentGranted(false);
@@ -104,6 +138,8 @@ export const AICompanionPage: React.FC = () => {
         <button
           type="button"
           onClick={() => {
+            if (busy) return;
+            setText(''); setAudio(undefined); setLiveError('');
             setSelectedTool('transcribe');
             setOutput(null);
             setConsentGranted(false);
@@ -125,6 +161,8 @@ export const AICompanionPage: React.FC = () => {
           type="button"
           data-room-action="summarize"
           onClick={() => {
+            if (busy) return;
+            setText(''); setAudio(undefined); setLiveError('');
             setSelectedTool('summarize');
             setOutput(null);
             setConsentGranted(false);
@@ -146,11 +184,27 @@ export const AICompanionPage: React.FC = () => {
       {/* Consent & Execution Card (Tactile Parchment) */}
       <section className="mt-6 rounded-[var(--radius-lg)] border border-[var(--room-accent)]/35 bg-[var(--reading-panel)] p-4 text-[var(--ink-primary)] shadow-[var(--shadow-elevated)] sm:p-6">
         <p className="text-xs font-semibold tracking-wider text-[var(--ink-muted)] uppercase">
-          {current.label}
+          {live ? selectedTool === 'transcribe' ? 'Recording up to 30 seconds' : 'Text to ' + selectedTool : current.label}
         </p>
 
         <div className="mt-3 rounded-[var(--radius-md)] bg-[var(--bg-surface-warm)] p-4 text-sm text-[var(--ink-primary)]">
-          {current.sample}
+          {!live ? current.sample : <div className="grid gap-3">
+            {selectedTool === 'transcribe' ?
+              <input type="file" accept="audio/*" aria-label="Select audio" disabled={busy}
+                onChange={e => { setAudio(e.target.files?.[0]); resetConsent(); }} /> :
+              <textarea rows={5} disabled={busy} aria-label="Text to process" value={text}
+                placeholder="Paste the text you want to process" maxLength={selectedTool === 'translate' ? 2000 : 8000}
+                className="rounded-lg bg-[var(--bg-canvas)] p-3 text-base"
+                onChange={e => { setText(e.target.value); resetConsent(); }} />}
+            <label>{selectedTool === 'transcribe' ? 'Spoken language' : 'Output language'}
+              <select className="ml-2 rounded-lg bg-[var(--bg-canvas)] p-2" value={language} disabled={busy}
+                onChange={e => { setLanguage(e.target.value as typeof language); resetConsent(); }}>
+                <option value="en-IN">English</option><option value="mr-IN">Marathi</option>
+                <option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option>
+                <option value="ta-IN">Tamil</option>
+              </select>
+            </label>
+          </div>}
         </div>
 
         {/* Explicit Privacy Notice & Consent */}
@@ -160,9 +214,8 @@ export const AICompanionPage: React.FC = () => {
             <div className="text-sm leading-relaxed text-[var(--ink-primary)]">
               <p className="font-semibold">Before sending to external AI</p>
               <p className="mt-1 text-[var(--ink-secondary)]">
-                This family item is currently encrypted on your device. Proceeding will decrypt
-                only this selected snippet and send it to an external AI provider to generate the{' '}
-                {selectedTool}. It is not used to train public models.
+                {live ? 'Apnaa will send the selected text or recording to Sarvam AI for processing. Share only content you have permission to use.'
+                  : 'This preview uses a saved example and sends nothing externally.'}
               </p>
               <label className="mt-3 flex cursor-pointer items-center gap-2 font-medium">
                 <input
@@ -182,7 +235,7 @@ export const AICompanionPage: React.FC = () => {
           <Button
             variant="primary"
             className="w-full sm:w-auto disabled:bg-[var(--disabled-surface)] disabled:text-[var(--disabled-ink)] disabled:opacity-100!"
-            disabled={!consentGranted || busy}
+            disabled={missing || !consentGranted || busy}
             icon={<Bot className="h-4 w-4" />}
             onClick={() => void handleRunAI()}
           >

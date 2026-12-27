@@ -1,33 +1,39 @@
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarHeart, Check, MapPin, Plus, Cake, Sparkles, Users, X } from 'lucide-react';
-import { familyService } from '@/services/familyService';
+import { familyService, daysUntil, publishEntry, respond } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
 import { useToastStore } from '@/components/feedback/Toast';
 import type { TogetherEvent } from '@/types/domain';
 
 export const TogetherPage: React.FC = () => {
   const { pushToast } = useToastStore();
+  const queries = useQueryClient();
+  const home = useFamilyHome();
+  const self = home?.user.id ?? 'member-aarav';
   const { data: initialEvents = [] } = useQuery({
     queryKey: ['together-events'],
     queryFn: familyService.getTogetherEvents,
   });
 
-  const [events, setEvents] = React.useState<TogetherEvent[]>([]);
+  const events = initialEvents;
+  const setEvents = (update: (items: TogetherEvent[]) => TogetherEvent[]) =>
+    queries.setQueryData<TogetherEvent[]>(['together-events'], current => update(current ?? []));
   const [modalOpen, setModalOpen] = React.useState(false);
   const [title, setTitle] = React.useState('');
   const [dateLabel, setDateLabel] = React.useState('');
   const [locationOrMode, setLocationOrMode] = React.useState('Group Video Table');
   const [notes, setNotes] = React.useState('');
 
-  React.useEffect(() => {
-    if (initialEvents.length > 0 && events.length === 0) {
-      setEvents(initialEvents);
+  const toggleRsvp = async (eventId: string) => {
+    const event = events.find(item => item.id === eventId);
+    if (!event) return;
+    if (home) {
+      try { await respond('events', eventId, { attending: !event.userRsvped }); }
+      catch { pushToast('Could not update attendance.', 'warning'); return; }
     }
-  }, [initialEvents, events.length]);
-
-  const toggleRsvp = (eventId: string) => {
     setEvents((prev) =>
       prev.map((evt) => {
         if (evt.id !== eventId) return evt;
@@ -36,29 +42,33 @@ export const TogetherPage: React.FC = () => {
           ...evt,
           userRsvped: nextRsvp,
           rsvpMemberIds: nextRsvp
-            ? [...evt.rsvpMemberIds, 'member-aarav']
-            : evt.rsvpMemberIds.filter((id) => id !== 'member-aarav'),
+            ? [...evt.rsvpMemberIds, self]
+            : evt.rsvpMemberIds.filter((id) => id !== self),
         };
       }),
     );
     pushToast('Updated your attendance.', 'success');
   };
 
-  const handleAddEvent = (e: React.FormEvent) => {
+  const handleAddEvent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !dateLabel.trim()) return;
     const newEvt: TogetherEvent = {
       id: `evt-${Date.now()}`,
       title: title.trim(),
       kind: 'gathering',
-      dateIso: '2027-01-20',
-      dateLabel: dateLabel.trim(),
-      daysAway: 26,
+      dateIso: dateLabel.slice(0, 10),
+      dateLabel: new Date(dateLabel).toLocaleString(),
+      daysAway: daysUntil(dateLabel),
       locationOrMode: locationOrMode.trim() || 'Family Video Call',
       notes: notes.trim() || 'Family gathering.',
-      rsvpMemberIds: ['member-aarav'],
+      rsvpMemberIds: [self],
       userRsvped: true,
     };
+    if (home) {
+      try { newEvt.id = (await publishEntry('events', newEvt.kind, newEvt.dateIso, newEvt)).id; }
+      catch { pushToast('Could not save the gathering. Your draft is still here.', 'warning'); return; }
+    }
     setEvents((prev) => [newEvt, ...prev]);
     setModalOpen(false);
     setTitle('');
@@ -177,7 +187,7 @@ export const TogetherPage: React.FC = () => {
                   Date & Time
                 </label>
                 <input
-                  id="evt-date"
+                  id="evt-date" type="datetime-local"
                   required
                   value={dateLabel}
                   onChange={(e) => setDateLabel(e.target.value)}

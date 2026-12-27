@@ -15,7 +15,7 @@ import { useCallStore } from './callStore';
 
 export const CallOverlay: React.FC = () => {
   const {
-    session,
+    session, local, remote,
     isMinimized,
     acceptIncomingCall,
     endCall,
@@ -37,9 +37,15 @@ export const CallOverlay: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [session?.status, session?.startedAt]);
 
+  const player = React.useRef<HTMLVideoElement>(null);
+  const preview = React.useRef<HTMLVideoElement>(null);
+  React.useEffect(() => {
+    if (player.current) player.current.srcObject = remote;
+    if (preview.current) preview.current.srcObject = local;
+  }, [local, remote, isMinimized]);
   if (!session) return null;
 
-  const selfParticipant = session.participants.find((p) => p.memberId === 'member-aarav');
+  const selfParticipant = session.participants.find((p) => p.memberId === 'member-aarav') ?? session.participants[0];
   const isMuted = selfParticipant?.isMuted ?? false;
   const isVideoOn = selfParticipant?.isVideoOn ?? session.mode === 'video';
 
@@ -52,6 +58,7 @@ export const CallOverlay: React.FC = () => {
   if (isMinimized) {
     return (
       <div className="call-mini fixed bottom-20 left-4 z-50 flex items-center gap-3 rounded-full border border-[var(--room-accent)]/35 bg-[var(--room-panel)]/90 px-4 py-2 text-[var(--room-text)] shadow-[0_14px_38px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-6 md:left-6">
+        {remote && <video ref={player} autoPlay playsInline className="hidden" />}
         <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#7EC9A6]" />
         <div className="text-sm">
           <span className="font-display font-medium">{session.title}</span>
@@ -102,7 +109,7 @@ export const CallOverlay: React.FC = () => {
         <div className="flex items-center gap-3">
           {session.status === 'active' && (
             <div className="hidden h-24 w-32 flex-col items-center justify-center rounded-[var(--radius-md)] border border-white/25 bg-[#2A231F] shadow-xl sm:flex">
-              <span className="font-display text-sm font-medium text-[#F5F1EA]">You (Aarav)</span>
+              <span className="font-display text-sm font-medium text-[#F5F1EA]">You</span>
               <span className="text-[11px] text-[#B5ACA2]">
                 {isVideoOn ? 'Camera on' : 'Audio only'}
               </span>
@@ -134,7 +141,11 @@ export const CallOverlay: React.FC = () => {
         </h2>
 
         {/* Hearth-lit Participant Seating */}
-        <div
+        {remote && <video ref={player} autoPlay playsInline controls
+          className={session.mode === 'video' ? 'mt-4 max-h-[50dvh] max-w-full rounded-2xl' : 'h-14 w-60'} />}
+        {local && session.mode === 'video' && <video ref={preview} muted autoPlay playsInline
+          className="absolute right-5 top-24 w-28 rounded-xl" />}
+        {!remote &&         <div
           className={`mt-8 grid w-full gap-4 sm:gap-5 ${
             session.participants.length <= 2
               ? 'max-w-2xl grid-cols-1 sm:grid-cols-2'
@@ -187,7 +198,7 @@ export const CallOverlay: React.FC = () => {
               </div>
             );
           })}
-        </div>
+        </div>}
       </div>
 
       {/* Floating Glass Controls Dock */}
@@ -228,6 +239,7 @@ export const CallOverlay: React.FC = () => {
 
             <button
               type="button"
+              disabled={session.mode !== 'video'}
               onClick={toggleCamera}
               aria-label={isVideoOn ? 'Turn camera off' : 'Turn camera on'}
               className={`inline-flex min-h-14 min-w-14 flex-col items-center justify-center gap-1 rounded-full px-5 text-xs font-medium transition ${

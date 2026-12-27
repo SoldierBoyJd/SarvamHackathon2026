@@ -100,24 +100,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setLiveSessionActive(true);
     let disposed = false;
-    let ws: WebSocket | null = null;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    try {
-      ws = new WebSocket(`${proto}//${location.host}/api/v1/ws`);
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data) as { type?: string; id?: string; state?: string };
-          if (msg.type === 'sync') {
-            void queries.invalidateQueries({ queryKey: ['messages'] });
-            void queries.invalidateQueries({ queryKey: ['conversations'] });
-          } else if (msg.type === 'call' && msg.id && msg.state === 'incoming') {
-            void import('@/features/calls/callStore').then(({ useCallStore }) => {
-              void useCallStore.getState().receiveIncomingCall(msg.id!);
-            });
-          }
-        } catch { /* ignore malformed ws frame */ }
-      };
-    } catch { /* ignore ws unavailability */ }
     async function check() {
       if (document.hidden) return;
       const { apnaaApi, ApiError } = await import('@/services/apnaaApi');
@@ -135,7 +117,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener('focus', check);
     return () => {
       disposed = true;
-      ws?.close();
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
     };

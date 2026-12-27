@@ -1,6 +1,6 @@
 import { e2eeAdapter } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
-import { apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
+import { EncryptedQueue, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
   MOCK_ACTIVITIES,
   MOCK_CONVERSATIONS,
@@ -29,6 +29,45 @@ function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return 'FM';
   return parts.slice(0, 2).map((p) => p[0]!.toUpperCase()).join('');
+}
+
+export function daysUntil(date: string) {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((Date.parse(date.slice(0, 10)) - today) / 86400000));
+}
+
+async function readResponses(section: Section, id: string) {
+  const rows = await apnaaApi.responses(section, id);
+  return Promise.all(rows.map(async row => {
+    const plain = await e2eeAdapter.decryptPayloadFromStorage(row.ciphertext);
+    let value: { name?: string; text?: string; photoUrl?: string; voiceUrl?: string; attending?: boolean } = {};
+    try { value = JSON.parse(plain) ?? {}; } catch { /* Different device key */ }
+    return {
+      id: row.id, author: row.author_id, at: new Date(row.created_at).toLocaleString(),
+      name: typeof value.name === 'string' ? value.name : 'Family member',
+      text: typeof value.text === 'string' ? value.text : 'Unavailable on this device',
+      attending: value.attending,
+      photoUrl: typeof value.photoUrl === 'string' && value.photoUrl.startsWith('data:image/jpeg;base64,') ? value.photoUrl : undefined,
+      voiceUrl: typeof value.voiceUrl === 'string' && /^data:audio\/(webm|mp4|ogg);base64,/.test(value.voiceUrl) ? value.voiceUrl : undefined,
+    };
+  }));
+}
+
+export async function publishEntry(section: Section, kind: string, day: string, value: object) {
+  const ctx = await ensureLiveContext();
+  const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(value));
+  return apnaaApi.createEntry(ctx.familyId, section, { kind, day, protocol: 'mls10', ciphertext });
+}
+
+export async function respond(section: Section, id: string, value: object) {
+  const ctx = await ensureLiveContext();
+  const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ ...value, name: ctx.userName }));
+  return apnaaApi.respond(section, id, ciphertext);
+}
+
+function offlineKey(userId: string, familyId: string, id: string) {
+  return ['apnaa', 'offline', userId, familyId, id].join(':');
 }
 
 /**
@@ -65,10 +104,11 @@ export const familyService = {
   async getConversations(): Promise<Conversation[]> {
     if (!isLiveSession()) return MOCK_CONVERSATIONS;
     const ctx = await ensureLiveContext();
-    const chats = await apnaaApi.conversations(ctx.familyId);
+    const [chats, members] = await Promise.all([apnaaApi.conversations(ctx.familyId), apnaaApi.members(ctx.familyId)]);
+    const names = new Map(members.map(m => [m.id, m.name]));
     return chats.map((c) => ({
       id: c.id,
-      title: c.kind === 'direct' ? 'Direct Chat' : c.kind === 'circle' ? 'Family Circle' : 'Family Group',
+      title: c.kind === 'direct' ? (names.get(c.participant_ids.find(id => id !== ctx.userId) ?? '') || 'Direct Chat') : c.kind === 'circle' ? 'Family Circle' : 'Family Group',
       kind: c.kind,
       participantIds: c.participant_ids,
       unreadCount: 0,
@@ -93,19 +133,31 @@ export const familyService = {
       return Array.from(byId.values());
     }
     const ctx = await ensureLiveContext();
-    const page = await apnaaApi.getMessages(conversationId);
+    const page = await apnaaApi.getMessages(conversationId, 0, 50);
+    let batch = page;
+    while (batch.items.length === 50) {
+      const next = await apnaaApi.getMessages(conversationId, batch.cursor, 50);
+      if (next.cursor <= batch.cursor) break;
+      page.items.push(...next.items);
+      batch = next;
+    }
     return Promise.all(
       page.items.map(async (item) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(item.ciphertext);
-        let text = plain;
+        let text = plain === item.ciphertext ? 'Unavailable on this device' : plain;
+        let attachments: ChatMessage['attachments'];
+        let replyTo: ChatMessage['replyTo'];
         let senderName = item.sender_id === ctx.userId ? ctx.userName || 'You' : 'Family Member';
         try {
-          const parsed = JSON.parse(plain) as { text?: string; senderName?: string };
+          const parsed = JSON.parse(plain) as Partial<ChatMessage>;
+          if (Array.isArray(parsed.attachments)) attachments = parsed.attachments.filter(att =>
+            typeof att?.url === 'string' && /^data:(image\/jpeg|audio\/(webm|mp4|ogg));base64,/.test(att.url));
+          if (typeof parsed.replyTo?.excerpt === 'string' && typeof parsed.replyTo.senderName === 'string') replyTo = parsed.replyTo;
           if (typeof parsed.text === 'string') text = parsed.text;
           if (typeof parsed.senderName === 'string') senderName = parsed.senderName;
         } catch { /* plain text payload */ }
         return {
-          id: item.id,
+          id: item.id, operationId: item.operation_id, attachments, replyTo,
           conversationId: item.conversation_id,
           senderId: item.sender_id,
           senderName,
@@ -119,32 +171,26 @@ export const familyService = {
     );
   },
 
-  async sendLiveMessage(conversationId: string, text: string): Promise<ChatMessage> {
+  async sendLiveMessage(message: ChatMessage, offline = false): Promise<ChatMessage> {
     const ctx = await ensureLiveContext();
-    const senderName = ctx.userName || 'You';
-    const ciphertext = await e2eeAdapter.encryptPayloadForStorage(
-      JSON.stringify({ text, senderName }),
-    );
-    const ack = await apnaaApi.sendMessage(conversationId, {
-      operation_id: crypto.randomUUID(),
-      operation_type: 'message.send',
-      device_id: ctx.deviceId,
-      resource_id: conversationId,
-      schema_version: 1,
-      client_timestamp: new Date().toISOString(),
-      payload: { protocol: 'mls10', ciphertext },
-    });
-    return {
-      id: ack.id,
-      conversationId: ack.conversation_id,
-      senderId: ack.sender_id,
-      senderName,
-      text,
-      createdAt: new Date(ack.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      deliveryState: 'delivered',
-      encrypted: true,
-      reactions: [],
-    };
+    const { text, senderName, attachments, replyTo } = message;
+    const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ text, senderName, attachments, replyTo }));
+    if (ciphertext.length > 90000) throw new Error('Message too large');
+    const queue = new EncryptedQueue(ctx.userId, ctx.deviceId, ctx.familyId);
+    try {
+      await queue.enqueue(message.conversationId, { protocol: 'mls10', ciphertext }, message.id);
+      if (offline) return { ...message, deliveryState: 'queued_offline' };
+      const ack = await queue.deliver(message.id);
+      if (!ack) throw new Error('No acknowledgement');
+      return { ...message, id: ack.id, operationId: ack.operation_id, deliveryState: 'delivered' };
+    } finally { queue.close(); }
+  },
+
+  async flushMessages() {
+    const ctx = await ensureLiveContext();
+    const queue = new EncryptedQueue(ctx.userId, ctx.deviceId, ctx.familyId);
+    try { return await queue.flush(); }
+    finally { queue.close(); }
   },
 
   async saveLocalMessage(message: ChatMessage): Promise<void> {
@@ -162,12 +208,23 @@ export const familyService = {
       return Array.from(byId.values());
     }
     const ctx = await ensureLiveContext();
-    const entries = await apnaaApi.entries(ctx.familyId, 'memories');
+    const entries = await apnaaApi.entries(ctx.familyId, 'memories').catch(error => {
+      if (!(error instanceof TypeError)) throw error;
+      const prefix = offlineKey(ctx.userId, ctx.familyId, '');
+      const saved = Object.keys(localStorage).filter(k => k.startsWith(prefix));
+      if (!saved.length) throw error;
+      return undefined;
+    });
+    if (!entries) {
+      const prefix = offlineKey(ctx.userId, ctx.familyId, '');
+      return Promise.all(Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(async k =>
+        JSON.parse(await e2eeAdapter.decryptPayloadFromStorage(localStorage.getItem(k)!)) as MemoryItem));
+    }
     return Promise.all(
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
         let title = 'Family Memory';
-        let story = plain;
+        let story = plain === e.ciphertext ? 'Unavailable on this device' : plain;
         let location = 'Family Home';
         try {
           const parsed = JSON.parse(plain) as { title?: string; story?: string; location?: string };
@@ -175,6 +232,7 @@ export const familyService = {
           if (parsed.story) story = parsed.story;
           if (parsed.location) location = parsed.location;
         } catch { /* fallback */ }
+        const responses = e.has_responses === false ? [] : await readResponses('memories', e.id);
         const year = Number(e.day.slice(0, 4)) || new Date().getFullYear();
         return {
           id: e.id,
@@ -188,9 +246,11 @@ export const familyService = {
           authorName: e.author_id === ctx.userId ? ctx.userName || 'You' : 'Family Member',
           featuredMemberIds: [e.author_id],
           mediaType: 'single_photo',
-          savedForOffline: false,
-          reactionsCount: 0,
-          notes: [],
+          savedForOffline: !!localStorage.getItem(offlineKey(ctx.userId, ctx.familyId, e.id)),
+          reactionsCount: responses.filter(r => r.text === '').length,
+          notes: responses.filter(r => r.text).map(r => ({
+            id: r.id, authorName: r.name, text: r.text, createdAt: r.at,
+          })),
         };
       }),
     );
@@ -202,15 +262,9 @@ export const familyService = {
       return;
     }
     const ctx = await ensureLiveContext();
-    const ciphertext = await e2eeAdapter.encryptPayloadForStorage(
-      JSON.stringify({ title: memory.title, story: memory.story, location: memory.location }),
-    );
-    await apnaaApi.createEntry(ctx.familyId, 'memories', {
-      kind: memory.category,
-      day: new Date().toISOString().slice(0, 10),
-      protocol: 'mls10',
-      ciphertext,
-    });
+    const key = offlineKey(ctx.userId, ctx.familyId, memory.id);
+    if (!memory.savedForOffline) localStorage.removeItem(key);
+    else localStorage.setItem(key, await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(memory)));
   },
 
   async getActivities(): Promise<FamilyActivity[]> {
@@ -220,8 +274,9 @@ export const familyService = {
     return Promise.all(
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
+        const replies = e.has_responses === false ? [] : await readResponses('activities', e.id);
         let title = 'Family Activity';
-        let prompt = plain;
+        let prompt = plain === e.ciphertext ? 'Unavailable on this device' : plain;
         try {
           const parsed = JSON.parse(plain) as { title?: string; prompt?: string };
           if (parsed.title) title = parsed.title;
@@ -235,8 +290,11 @@ export const familyService = {
           subtitle: e.completed_at ? 'Completed' : 'Open for family',
           dueLabel: e.day,
           participantIds: [e.author_id],
-          responses: [],
-          userParticipated: Boolean(e.completed_at),
+          responses: replies.map(r => ({
+            id: r.id, memberId: r.author, memberName: r.name, relationshipLabel: r.author === ctx.userId ? 'You' : 'Family',
+            answerText: r.text, createdAt: r.at, photoUrl: r.photoUrl, voiceUrl: r.voiceUrl,
+          })),
+          userParticipated: replies.some(r => r.author === ctx.userId),
         };
       }),
     );
@@ -249,28 +307,33 @@ export const familyService = {
     return Promise.all(
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
+        const attendance = new Set([e.author_id]);
+        for (const reply of e.has_responses === false ? [] : await readResponses('events', e.id)) {
+          if (reply.attending === true) attendance.add(reply.author);
+          if (reply.attending === false) attendance.delete(reply.author);
+        }
+        let locationOrMode = 'Family Home';
+        let dateLabel = e.day;
         let title = 'Family Gathering';
-        let notes = plain;
+        let notes = plain === e.ciphertext ? 'Unavailable on this device' : plain;
         try {
-          const parsed = JSON.parse(plain) as { title?: string; note?: string; notes?: string };
+          const parsed = JSON.parse(plain) as { title?: string; note?: string; notes?: string; locationOrMode?: string; dateLabel?: string };
+          if (typeof parsed.locationOrMode === 'string') locationOrMode = parsed.locationOrMode;
+          if (typeof parsed.dateLabel === 'string') dateLabel = parsed.dateLabel;
           if (parsed.title) title = parsed.title;
           if (parsed.notes || parsed.note) notes = parsed.notes || parsed.note || plain;
         } catch { /* fallback */ }
-        const diffDays = Math.max(
-          0,
-          Math.ceil((new Date(e.day).getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
-        );
         return {
           id: e.id,
           title,
           kind: (e.kind as TogetherEvent['kind']) || 'gathering',
           dateIso: e.day,
-          dateLabel: e.day,
-          daysAway: Number.isFinite(diffDays) ? diffDays : 0,
-          locationOrMode: 'Family Home',
+          dateLabel,
+          daysAway: daysUntil(e.day),
+          locationOrMode,
           notes,
-          rsvpMemberIds: [e.author_id],
-          userRsvped: e.author_id === ctx.userId,
+          rsvpMemberIds: [...attendance],
+          userRsvped: attendance.has(ctx.userId),
         };
       }),
     );
@@ -289,7 +352,7 @@ export const familyService = {
       id: d.id,
       deviceName: d.name,
       platform: d.platform,
-      location: 'This browser',
+      location: d.id === ctx.deviceId ? 'This browser' : d.platform,
       lastSeen: d.id === ctx.deviceId ? 'Active now' : 'Registered',
       isCurrent: d.id === ctx.deviceId,
       verified: true,

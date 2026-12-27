@@ -1,8 +1,9 @@
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import React from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   BookOpen,
@@ -12,7 +13,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { familyService } from '@/services/familyService';
+import { familyService, publishEntry, respond } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
 import { CardGridSkeleton } from '@/components/feedback/Skeleton';
 import { EmptyState } from '@/components/feedback/EmptyState';
@@ -45,12 +46,17 @@ export const MemoriesPage: React.FC = () => {
   const memoryId = params.get('memory');
   const openAlbum = Boolean(memoryId) || params.get('album') === 'all';
   const { pushToast } = useToastStore();
+  const queries = useQueryClient();
+  const home = useFamilyHome();
+  const self = home?.user.id ?? 'member-aarav';
   const { data: initialMemories = [], isLoading: loadingMemories } = useQuery({
     queryKey: ['memories'],
     queryFn: familyService.getMemories,
   });
 
-  const [memories, setMemories] = React.useState<MemoryItem[]>([]);
+  const memories = initialMemories;
+  const setMemories = (update: (items: MemoryItem[]) => MemoryItem[]) =>
+    queries.setQueryData<MemoryItem[]>(['memories'], current => update(current ?? []));
   const [category, setCategory] = React.useState<MemoryCategory>('all');
   const [selectedYear, setSelectedYear] = React.useState<number | null>(openAlbum ? 0 : null);
   const [searchOpen, setSearchOpen] = React.useState(false);
@@ -63,12 +69,6 @@ export const MemoriesPage: React.FC = () => {
   const [newCategory, setNewCategory] =
     React.useState<Exclude<MemoryCategory, 'all'>>('milestones');
   const [newStory, setNewStory] = React.useState('');
-
-  React.useEffect(() => {
-    if (initialMemories.length > 0 && memories.length === 0) {
-      setMemories(initialMemories);
-    }
-  }, [initialMemories, memories.length]);
 
   // Apply deep links from search without clearing notes or newly added memories.
   React.useEffect(() => {
@@ -124,7 +124,12 @@ export const MemoriesPage: React.FC = () => {
   const toggleOfflineSave = async (memory: MemoryItem) => {
     const updated: MemoryItem = { ...memory, savedForOffline: !memory.savedForOffline };
     setMemories((prev) => prev.map((m) => (m.id === memory.id ? updated : m)));
-    await familyService.saveMemoryOffline(updated);
+    try { await familyService.saveMemoryOffline(updated); }
+    catch {
+      setMemories(prev => prev.map(m => m.id === memory.id ? memory : m));
+      pushToast('Could not update the offline copy.', 'warning');
+      return;
+    }
     pushToast(
       updated.savedForOffline
         ? `“${memory.title}” saved for offline reading.`
@@ -133,7 +138,11 @@ export const MemoriesPage: React.FC = () => {
     );
   };
 
-  const handleAddNote = (memoryId: string, noteText: string) => {
+  const handleAddNote = async (memoryId: string, noteText: string) => {
+    if (home) {
+      try { await respond('memories', memoryId, { text: noteText }); }
+      catch { pushToast('Could not save the note.', 'warning'); return; }
+    }
     setMemories((prev) =>
       prev.map((m) =>
         m.id === memoryId
@@ -143,7 +152,7 @@ export const MemoriesPage: React.FC = () => {
                 ...m.notes,
                 {
                   id: `note-${Date.now()}`,
-                  authorName: 'Aarav',
+                  authorName: home?.user.name || (home ? 'You' : 'Aarav'),
                   text: noteText,
                   createdAt: 'Just now',
                 },
@@ -155,7 +164,11 @@ export const MemoriesPage: React.FC = () => {
     pushToast('Margin note written into the family album.', 'success');
   };
 
-  const handleAppreciate = (memoryId: string) => {
+  const handleAppreciate = async (memoryId: string) => {
+    if (home) {
+      try { await respond('memories', memoryId, { text: '' }); }
+      catch { pushToast('Could not send appreciation.', 'warning'); return; }
+    }
     setMemories((prev) =>
       prev.map((m) =>
         m.id === memoryId ? { ...m, reactionsCount: m.reactionsCount + 1 } : m,
@@ -164,7 +177,7 @@ export const MemoriesPage: React.FC = () => {
     pushToast('Sent appreciation to this memory.', 'success');
   };
 
-  const handleCreateMemory = (e: React.FormEvent) => {
+  const handleCreateMemory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newStory.trim()) return;
     const item: MemoryItem = {
@@ -172,24 +185,32 @@ export const MemoriesPage: React.FC = () => {
       title: newTitle.trim(),
       story: newStory.trim(),
       category: newCategory,
-      dateLabel: 'December 2026 · Newly Archived',
-      year: 2026,
+      dateLabel: new Date().toISOString().slice(0, 10),
+      year: new Date().getUTCFullYear(),
       location: newLocation.trim() || 'Home',
-      authorId: 'member-aarav',
-      authorName: 'Aarav',
-      featuredMemberIds: ['member-aarav'],
+      authorId: self,
+      authorName: home?.user.name || (home ? 'You' : 'Aarav'),
+      featuredMemberIds: [self],
       mediaType: newCategory === 'voice_stories' ? 'voice_story' : 'single_photo',
       coverImageUrl:
-        newCategory === 'voice_stories'
+        home || newCategory === 'voice_stories'
           ? undefined
           : 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1000&q=80',
-      savedForOffline: true,
-      reactionsCount: 1,
+      savedForOffline: !home,
+      reactionsCount: 0,
       notes: [],
     };
+    try {
+      if (home) {
+        const { title, story, location } = item;
+        item.id = (await publishEntry('memories', item.category, item.dateLabel, { title, story, location })).id;
+      } else await familyService.saveMemoryOffline(item);
+    } catch { pushToast('Could not save this memory. Your draft is still here.', 'warning'); return; }
     setMemories((prev) => [item, ...prev]);
     setCreateOpen(false);
-    setSelectedYear(2026);
+    setSelectedYear(item.year);
+    setCategory('all');
+    setSearch('');
     setNewTitle('');
     setNewStory('');
     pushToast('Memory preserved in Our Family Museum.', 'success');

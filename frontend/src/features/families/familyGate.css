@@ -1,0 +1,43 @@
+.family-options, .family-choices { display:grid; gap:10px; }
+.family-options { grid-template-columns:repeat(2,minmax(0,1fr)); margin-bottom:24px; }
+.family-options button, .family-choices button {
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  padding:14px 8px; font-size:.9rem; font-weight:600;
+  border:1px solid var(--auth-edge-color); border-radius:16px;
+  background:var(--auth-input-bg); transition:background .2s,color .2s;
+}
+.family-options button { flex-direction:column; }
+.family-options button[aria-pressed=true], .family-choices button:hover {
+  background:var(--auth-cta); color:var(--auth-label);
+}
+.family-choices button { padding-inline:18px; text-align:left; overflow-wrap:anywhere; }
+.family-choices svg { flex:none; width:18px; }
+.family-choices svg:last-child { margin-left:auto; }
+.family-inbox, .family-switch {
+  padding:clamp(14px,3vw,24px); border-radius:20px; font-size:.9rem;
+  background:var(--room-panel); color:var(--room-text); border:1px solid #e9b37f52;
+}
+.auth-content .family-inbox {
+  background:var(--auth-input-bg); color:var(--ink-primary); border-color:var(--auth-edge-color);
+}
+.family-inbox p, .family-inbox span { font-size:.84rem; line-height:1.6; }
+.family-inbox > div, .family-switch, .family-inbox button {
+  display:flex; gap:10px; align-items:center; justify-content:space-between;
+}
+.family-inbox button {
+  min-height:44px; min-width:44px; justify-content:center; font-weight:650; padding:0 8px;
+}
+.family-inbox button:hover { text-decoration:underline; }
+.family-inbox code { overflow-wrap:anywhere; user-select:all; font-size:.8rem; }
+.family-inbox svg { display:inline-block; width:16px; vertical-align:middle; }
+.family-invite { border-top:1px solid #c58c5e66; padding-top:10px; flex-wrap:wrap; }
+.family-invite strong { flex:1 0 100%; overflow-wrap:anywhere; }
+.family-invite button:last-child {
+  background:#7a3f23; color:#fff8ef; padding-inline:22px; border-radius:24px; border:1px solid #ffc79280;
+}
+.family-switch { flex-wrap:wrap; justify-content:flex-start; font-weight:600; }
+.family-switch select {
+  cursor:pointer; margin-left:auto; padding:10px; min-height:44px; min-width:0;
+  max-width:100%; border-radius:12px; background:var(--bg-canvas); color:var(--ink-primary);
+}
+.home-shell .salutation { overflow-wrap:anywhere; }

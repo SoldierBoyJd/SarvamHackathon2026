@@ -1,7 +1,8 @@
+import { FamilySwitcher, Inbox, useFamilyHome } from './FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Clock,
   Globe,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BRAND } from '@/config/brand';
 import { familyService } from '@/services/familyService';
+import { directChat, apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
 import { Avatar } from '@/components/media/Avatar';
 import { CardGridSkeleton } from '@/components/feedback/Skeleton';
 import { EmptyState } from '@/components/feedback/EmptyState';
@@ -56,6 +58,22 @@ export const FamilyPage: React.FC = () => {
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const [inviteName, setInviteName] = React.useState('');
   const [inviteRelation, setInviteRelation] = React.useState('');
+  const [inviteRecipient, setInviteRecipient] = React.useState('');
+  const [inviteBusy, setInviteBusy] = React.useState(false);
+  const [createdInviteId, setCreatedInviteId] = React.useState('');
+  const live = isLiveSession();
+
+  const home = useFamilyHome();
+  const selfId = home?.user.id ?? 'member-aarav';
+  const queries = useQueryClient();
+  async function messageMember(target: string) {
+    if (!home) return navigate('/conversations');
+    try {
+      const chat = await directChat(target);
+      await queries.invalidateQueries({ queryKey: ['conversations'] });
+      navigate('/conversations?thread=' + chat.id);
+    } catch { pushToast('Could not open the conversation. Try again.', 'warning'); }
+  }
 
   React.useEffect(() => {
     if (!selectedMemberId && members.length > 0) {
@@ -77,29 +95,57 @@ export const FamilyPage: React.FC = () => {
     { label: 'Siblings & Partners', list: younger },
   ].filter((g) => g.list.length > 0);
 
-  const handleSendInvite = (e: React.FormEvent) => {
+  const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteName.trim()) return;
-    setInviteOpen(false);
-    pushToast(`Private invitation link created for ${inviteName.trim()}.`, 'success');
-    setInviteName('');
-    setInviteRelation('');
+    if (!live) {
+      setInviteOpen(false);
+      pushToast(`Private invitation link created for ${inviteName.trim()}.`, 'success');
+      setInviteName('');
+      setInviteRelation('');
+      return;
+    }
+    const recipientId = inviteRecipient.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recipientId)) {
+      pushToast('Enter a valid recipient User ID (UUID).', 'warning');
+      return;
+    }
+    setInviteBusy(true);
+    try {
+      const ctx = await ensureLiveContext();
+      const inv = await apnaaApi.inviteMember(ctx.familyId, recipientId);
+      setCreatedInviteId(inv.id);
+      const link = `${location.origin}/family?invite=${inv.id}`;
+      const copied = await navigator.clipboard?.writeText(link).then(() => true, () => false);
+      pushToast(copied ? 'Invitation created and link copied.' : 'Invitation created. Copy the link below.', 'success');
+      setInviteName('');
+      setInviteRelation('');
+      setInviteRecipient('');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not create invitation.', 'warning');
+    } finally {
+      setInviteBusy(false);
+    }
   };
 
   return (
     <div className="animate-calm-enter mx-auto max-w-6xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
-      <RoomIntro caption="Family constellation" title={BRAND.defaultFamilyName}
-        description={`${members.length} family members across ${BRAND.defaultFamilyOrigin}`}>
-        <Button
+      <RoomIntro caption="Family constellation" title={home?.active.name ?? BRAND.defaultFamilyName}
+        description={live ? `${members.length} family members` : `${members.length} family members across ${BRAND.defaultFamilyOrigin}`}>
+        {(!home || members.some(m => m.id === selfId && m.role === 'guardian')) && <Button
           variant="primary"
           icon={<UserPlus className="h-4 w-4" />}
           onClick={() => setInviteOpen(true)}
         >
           Invite Family Member
-        </Button>
+        </Button>}
       </RoomIntro>
 
       <div className="mt-7 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        {home && <div className="lg:col-span-12 space-y-3">
+          <FamilySwitcher />
+          <Inbox userId={home.user.id} openFamily={home.openFamily} />
+        </div>}
         {/* Left: Generational Constellation Nodes */}
         <div className="space-y-5 lg:col-span-7">
           {loadingMembers ? (
@@ -186,7 +232,7 @@ export const FamilyPage: React.FC = () => {
                             onClick={(e) => {
                               e.stopPropagation();
                               startOutgoingCall('voice', member.preferredName, [
-                                'member-aarav',
+                                selfId,
                                 member.id,
                               ]);
                             }}
@@ -266,14 +312,14 @@ export const FamilyPage: React.FC = () => {
                 ))}
               </div>
 
-              {selectedMember.id !== 'member-aarav' && (
+              {selectedMember.id !== selfId && (
                 <div className="mt-6 flex flex-wrap gap-2 border-t border-[var(--room-accent)]/60 pt-4">
                   <Button
                     size="sm"
                     variant="secondary"
                     className="flex-1"
                     icon={<MessageCircle className="h-4 w-4" />}
-                    onClick={() => navigate('/conversations')}
+                    onClick={() => void messageMember(selectedMember.id)}
                   >
                     Message
                   </Button>
@@ -283,7 +329,7 @@ export const FamilyPage: React.FC = () => {
                     icon={<Phone className="h-4 w-4" />}
                     onClick={() =>
                       startOutgoingCall('voice', selectedMember.preferredName, [
-                        'member-aarav',
+                        selfId,
                         selectedMember.id,
                       ])
                     }
@@ -296,7 +342,7 @@ export const FamilyPage: React.FC = () => {
                     icon={<Video className="h-4 w-4" />}
                     onClick={() =>
                       startOutgoingCall('video', selectedMember.preferredName, [
-                        'member-aarav',
+                        selfId,
                         selectedMember.id,
                       ])
                     }
@@ -363,14 +409,40 @@ export const FamilyPage: React.FC = () => {
                   className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 text-sm"
                 />
               </div>
+              {live && (
+                <div>
+                  <label htmlFor="inv-uid" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                    Recipient User ID (UUID)
+                  </label>
+                  <input
+                    id="inv-uid"
+                    required
+                    value={inviteRecipient}
+                    onChange={(e) => setInviteRecipient(e.target.value)}
+                    placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                    className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 font-mono text-xs"
+                  />
+                  {home?.user.id && (
+                    <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
+                      Your User ID: <code className="select-all">{home.user.id}</code>
+                    </p>
+                  )}
+                </div>
+              )}
+              {createdInviteId && (
+                <div className="rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-surface-warm)] p-3 text-xs">
+                  <p className="font-medium">Invitation created:</p>
+                  <code className="mt-1 block break-all select-all">{`${location.origin}/family?invite=${createdInviteId}`}</code>
+                </div>
+              )}
             </div>
 
             <div className="mt-6 flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setInviteOpen(false)}>
-                Cancel
+              <Button variant="ghost" onClick={() => { setCreatedInviteId(''); setInviteOpen(false); }}>
+                Close
               </Button>
-              <Button type="submit" variant="primary">
-                Create Private Invite
+              <Button type="submit" variant="primary" disabled={inviteBusy}>
+                {inviteBusy ? 'Creating…' : 'Create Private Invite'}
               </Button>
             </div>
           </form>

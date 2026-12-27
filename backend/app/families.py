@@ -31,6 +31,10 @@ class Invitation(Target):
     expires: datetime
 
 
+class InboxInvitation(Invitation):
+    family_name: str
+
+
 class Change(Input):
     role: Role
 
@@ -127,10 +131,14 @@ async def invite(fid: UUID, body: Target, db: DB, s: Auth) -> Invitation:
 @router.get("/invitations")
 async def inbox(
     db: DB, s: Auth, limit: PageLimit = 50, offset: PageOffset = 0
-) -> list[Invitation]:
+) -> list[InboxInvitation]:
     return (
-        await db.scalars(
-            select(Invite)
+        await db.execute(
+            select(
+                Invite.id, Invite.family_id, Invite.recipient, Invite.state,
+                Invite.expires, Family.name.label("family_name"),
+            )
+            .join(Family, Family.id == Invite.family_id)
             .where(
                 Invite.recipient == s.user_id, Invite.state == "pending", Invite.expires > now()
             )

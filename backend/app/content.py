@@ -41,6 +41,7 @@ class View(Draft):
     author_id: UUID
     version: int
     completed_at: datetime | None
+    has_responses: bool
 
 
 class Response(Envelope):
@@ -61,6 +62,9 @@ async def views(db, entries):
     if not entries:
         return []
     ids = [e.id for e in entries]
+    answered = set(
+        await db.scalars(select(Answer.entry_id).where(Answer.entry_id.in_(ids)).distinct())
+    )
     media = {i: [] for i in ids}
     for i, a in await db.execute(
         select(Link.entry_id, Link.attachment_id).where(Link.entry_id.in_(ids))
@@ -83,6 +87,7 @@ async def views(db, entries):
             author_id=e.author_id,
             version=e.version,
             completed_at=e.completed_at,
+            has_responses=e.id in answered,
             kind=e.kind,
             day=e.day,
             protocol="mls10",
@@ -177,21 +182,25 @@ async def complete(eid: UUID, s: Auth, db: DB) -> bool:
     return True
 
 
-@router.post("/activities/{eid}/responses")
-async def respond(eid: UUID, body: Envelope, s: Auth, db: DB) -> UUID:
-    e = await lookup(db, s, "activities", eid, True)
+@router.post("/{section}/{eid}/responses")
+async def respond(section: Section, eid: UUID, body: Envelope, s: Auth, db: DB) -> UUID:
+    e = await lookup(db, s, section, eid, True)
     check(not e.completed_at, 409, "completed")
+    if section == "events":
+        await db.execute(
+            sql_delete(Answer).where(Answer.entry_id == eid, Answer.author_id == s.user_id)
+        )
     a = Answer(entry_id=eid, author_id=s.user_id, ciphertext=body.ciphertext)
     db.add(a)
     await db.flush()
     return a.id
 
 
-@router.get("/activities/{eid}/responses")
+@router.get("/{section}/{eid}/responses")
 async def responses(
-    eid: UUID, s: Auth, db: DB, limit: Limit = 30, offset: int = 0
+    section: Section, eid: UUID, s: Auth, db: DB, limit: Limit = 30, offset: int = 0
 ) -> list[Response]:
-    await lookup(db, s, "activities", eid)
+    await lookup(db, s, section, eid)
     check(offset >= 0, 422, "offset")
     answers = await db.scalars(
         select(Answer)

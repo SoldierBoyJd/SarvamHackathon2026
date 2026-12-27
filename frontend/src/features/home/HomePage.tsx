@@ -1,12 +1,15 @@
+import { useAttachment } from '@/features/conversations/useAttachment';
+import type { FamilyActivity } from '@/types/domain';
+import { useFamilyHome } from '@/features/families/FamilyGate';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, Heart, BookOpen,
   Image as Photo, Mic, Pencil, Square, X,
 } from 'lucide-react';
-import { familyService } from '@/services/familyService';
+import { familyService, publishEntry, respond } from '@/services/familyService';
 import { useToastStore } from '@/components/feedback/Toast';
 import { useWorldStore } from '@/world/worldStore';
 import { BRAND } from '@/config/brand';
@@ -19,101 +22,69 @@ function greeting() {
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-function Question({ prompt }: { prompt: string }) {
+function Question({ prompt, activity }: { prompt: string; activity?: FamilyActivity }) {
+  const home = useFamilyHome();
+  const queries = useQueryClient();
   const pushToast = useToastStore(s => s.pushToast);
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState('');
-  const [answer, setAnswer] = useState(() => {
-    try { return localStorage.getItem('family-question-answer') ?? ''; } catch { return ''; }
-  });
-  const [recording, setRecording] = useState<'ready' | 'requesting' | 'recording'>('ready');
-  const [audioUrl, setAudioUrl] = useState('');
-  const [photoUrl, setPhotoUrl] = useState('');
-  const recorder = useRef<MediaRecorder | null>(null);
-  const photoInput = useRef<HTMLInputElement>(null);
-  const mounted = useRef(false);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      recorder.current?.stream.getTracks().forEach(track => track.stop());
-    };
-  }, []);
-  useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
-  useEffect(() => () => { if (photoUrl) URL.revokeObjectURL(photoUrl); }, [photoUrl]);
-
-  async function toggleRecording() {
-    if (recorder.current?.state === 'recording') {
-      recorder.current.stop();
-      setRecording('ready');
-      return;
-    }
-    let media: MediaStream | undefined;
+  const [busy, setBusy] = useState(false);
+  const { picker, attachment, setAttachment, choose, record, recording } = useAttachment(activity?.id ?? 'today');
+  const self = home?.user.id ?? 'member-aarav';
+  const answer = activity?.responses.filter(r => r.memberId === self).at(-1)?.answerText;
+  async function share() {
+    if (busy || recording || (!draft.trim() && !attachment)) return;
+    setBusy(true);
+    const text = draft.trim() || (attachment?.type === 'voice' ? 'Voice note' : 'Photo');
+    const photoUrl = attachment?.type === 'photo' ? attachment.url : undefined;
+    const voiceUrl = attachment?.type === 'voice' ? attachment.url : undefined;
     try {
-      setRecording('requesting');
-      media = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!mounted.current) {
-        media.getTracks().forEach(track => track.stop());
-        return;
+      if (home) {
+        const id = activity?.id ?? (await publishEntry('activities', 'daily_question',
+          new Date().toISOString().slice(0, 10), { title: 'Family question', prompt })).id;
+        await respond('activities', id, { text, photoUrl, voiceUrl });
+        await queries.invalidateQueries({ queryKey: ['activities'] });
+      } else {
+        queries.setQueryData<FamilyActivity[]>(['activities'], old => old?.map(item =>
+          item.id === activity?.id ? { ...item, userParticipated: true, responses: [...item.responses, {
+            id: crypto.randomUUID(), memberId: self, memberName: 'Aarav', relationshipLabel: 'You',
+            answerText: text, photoUrl, voiceUrl, createdAt: 'Just now',
+          }] } : item));
       }
-      const rec = new MediaRecorder(media);
-      const chunks: Blob[] = [];
-      rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-      rec.onstop = () => {
-        rec.stream.getTracks().forEach(track => track.stop());
-        if (!mounted.current) return;
-        setRecording('ready');
-        setAudioUrl(URL.createObjectURL(new Blob(chunks, { type: rec.mimeType })));
-      };
-      recorder.current = rec;
-      rec.start();
-      setRecording('recording');
-    } catch {
-      media?.getTracks().forEach(track => track.stop());
-      if (mounted.current) {
-        setRecording('ready');
-        pushToast('Microphone unavailable. Check your browser permissions.', 'info');
-      }
-    }
+      setDraft(''); setAttachment(undefined); setWriting(false);
+      pushToast(home ? 'Answer shared with your family.' : 'Added to demo activities.', 'success');
+    } catch { pushToast('Could not share the answer. Please retry.', 'warning'); }
+    finally { setBusy(false); }
   }
 
   return (
     <section className="question-chapter" id="question" aria-labelledby="question-title">
       <div className="question-content">
         <p className="micro chapter-tag">Today’s family question</p>
-        <h2 id="question-title"><em>{prompt.split(' ')[0]}</em> {prompt.slice(prompt.indexOf(' ') + 1)}</h2>
+        <h2 id="question-title"><em>{prompt.split(' ')[0]}</em> {prompt.split(' ').slice(1).join(' ')}</h2>
         <div className="response-actions">
-          <button className="glass-link" onClick={toggleRecording} disabled={recording === 'requesting'}>
-            {recording === 'recording' ? <><Square /> Stop</> : <><Mic /> {recording === 'requesting' ? 'Waiting…' : 'Record'}</>}
+          <button className="glass-link" onClick={record} disabled={busy}>
+            {recording ? <><Square /> Stop</> : <><Mic /> Record</>}
           </button>
-          <button className="glass-link" onClick={() => { setWriting(!writing); if (!draft) setDraft(answer); }}>
-            <Pencil /> {writing ? 'Cancel' : answer ? 'Edit' : 'Write'}
+          <button className="glass-link" onClick={() => { setWriting(!writing); setDraft(''); }}>
+            <Pencil /> {writing ? 'Cancel' : 'Write'}
           </button>
-          <button className="glass-link" onClick={() => photoInput.current?.click()}><Photo /> Add photo</button>
-          <input type="file" ref={photoInput} hidden accept="image/*" onChange={e => {
-            const file = e.target.files?.[0];
-            if (file) setPhotoUrl(URL.createObjectURL(file));
-            e.target.value = '';
+          <button className="glass-link" disabled={recording || busy} onClick={() => picker.current?.click()}><Photo /> Add photo</button>
+          <input type="file" ref={picker} hidden accept="image/*" onChange={e => {
+            void choose(e.target.files?.[0]); e.target.value = '';
           }} />
         </div>
-        {writing ? <form className="response-note" onSubmit={e => {
-          e.preventDefault();
-          if (!draft.trim()) return;
-          setAnswer(draft.trim());
-          setWriting(false);
-          try {
-            localStorage.setItem('family-question-answer', draft.trim());
-            pushToast('Saved on this device.', 'success');
-          } catch { pushToast('Storage unavailable. Your note is visible until you leave this page.', 'warning'); }
-        }}>
-          <input autoFocus aria-label="Your answer" value={draft} onChange={e => setDraft(e.target.value)} placeholder="Write your story…" />
-          <button disabled={!draft.trim()} aria-label="Save answer"><Check /></button>
+        {attachment && <div className="response-preview">
+          {attachment.type === 'voice' ? <audio controls src={attachment.url} /> : <img src={attachment.url} alt="Photo preview" />}
+          <button aria-label="Remove attachment" onClick={() => setAttachment(undefined)}><X /></button>
+        </div>}
+        {writing || attachment ? <form className="response-note" onSubmit={e => { e.preventDefault(); void share(); }}>
+          <input autoFocus={writing} maxLength={1500} aria-label="Your answer" value={draft}
+            onChange={e => setDraft(e.target.value)} placeholder="Write your story…" />
+          <button className="inline-flex items-center gap-1" disabled={busy || recording || (!draft.trim() && !attachment)}>
+            <Check size={16} />Share
+          </button>
         </form> : answer && <p className="response-note">{answer}</p>}
-        {audioUrl && <div className="response-preview"><audio controls src={audioUrl} />
-          <button aria-label="Remove voice preview" onClick={() => setAudioUrl('')}><X /></button></div>}
-        {photoUrl && <div className="response-preview"><img src={photoUrl} alt="Selected family photo" />
-          <button aria-label="Remove photo preview" onClick={() => setPhotoUrl('')}><X /></button></div>}
         <Link className="micro response-link" to="/activities">Read family answers <ArrowUpRight size={16} /></Link>
       </div>
     </section>
@@ -122,6 +93,7 @@ function Question({ prompt }: { prompt: string }) {
 
 export function HomePage() {
   const { session } = useAuth();
+  const home = useFamilyHome();
   const { data: members = [] } = useQuery({ queryKey: ['members'], queryFn: familyService.getMembers });
   const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? 'Aarav';
   const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations });
@@ -132,7 +104,7 @@ export function HomePage() {
   const [direction, setDirection] = useState(0);
   const reduced = useWorldStore(s => s.reducedMotion);
   const question = useRef<HTMLDivElement>(null);
-  const photos = memories.filter(memory => memory.coverImageUrl);
+  const photos = home ? memories : memories.filter(memory => memory.coverImageUrl);
   function turnPage(step: number) {
     setDirection(step);
     setSlide(current => (current + step + photos.length) % photos.length);
@@ -140,9 +112,9 @@ export function HomePage() {
   const memory = photos[slide] ?? photos[0];
   const memoryUrl = '/memories?memory=' + encodeURIComponent(memory?.id ?? '');
   const links = [
-    { name: 'Chats', to: '/conversations', headline: conversations[0]?.title, detail: conversations[0]?.lastMessagePreview },
-    { name: 'Together', to: '/together', headline: events[0]?.title, detail: events[0]?.dateLabel },
-    { name: 'Activities', to: '/activities', headline: activities[0]?.title, detail: 'See everyone’s answers' },
+    { name: 'Chats', to: '/conversations', headline: conversations[0]?.title ?? "Start a conversation", detail: conversations[0]?.lastMessagePreview },
+    { name: 'Together', to: '/together', headline: events[0]?.title ?? 'Plan a gathering', detail: events[0]?.dateLabel },
+    { name: 'Activities', to: '/activities', headline: activities[0]?.title ?? 'Ask a question', detail: 'See everyone’s answers' },
     { name: 'Calls', to: '/calls', headline: 'Call the family', detail: 'Voice and video' },
   ];
   return (
@@ -153,7 +125,7 @@ export function HomePage() {
           <div className="opening-copy">
             <p className="micro salutation">
               {greeting()}{firstName && ', ' + firstName}<br />
-              {session.kind === 'member' ? 'Sample family space' : BRAND.defaultFamilyOrigin}
+              {home?.active.name ?? BRAND.defaultFamilyOrigin}
             </p>
             <h1 id="home-title">
               <em>Where</em>
@@ -166,7 +138,7 @@ export function HomePage() {
           </button>
         </section>
         <div ref={question}>
-          <Question prompt={activities[0]?.prompt ?? 'What sound from childhood makes you feel at home?'} />
+          <Question key={activities[0]?.id} activity={activities[0]} prompt={activities[0]?.prompt ?? 'What sound from childhood makes you feel at home?'} />
         </div>
       </div>
       <div className="journal">
@@ -180,7 +152,7 @@ export function HomePage() {
             <div className="photo-page">
             <span className="album-tab" aria-hidden="true"><Heart size={16} /></span>
             <Link className="feature-image" to={memoryUrl} aria-label={'Open ' + memory.title}>
-              <img loading="lazy" decoding="async" fetchPriority="low" src={memory.coverImageUrl} alt={memory.title} key={memory.id}
+              <img loading="lazy" decoding="async" fetchPriority="low" src={memory.coverImageUrl || '/images/museum-gallery.webp'} alt={memory.title} key={memory.id}
                 onError={e => { if (!e.currentTarget.src.endsWith('/images/museum-gallery.webp')) e.currentTarget.src = '/images/museum-gallery.webp'; }} />
               <span>{memory.dateLabel}</span>
             </Link>

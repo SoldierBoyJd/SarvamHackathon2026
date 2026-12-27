@@ -1,3 +1,5 @@
+import { apnaaApi } from '@/services/apnaaApi';
+import { FamilySwitcher, useFamilyHome } from '@/features/families/FamilyGate';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { SignOutButton } from '@/features/auth/SignOutButton';
 import { BRAND } from '@/config/brand';
@@ -22,6 +24,7 @@ export const SettingsPage: React.FC = () => {
     setSimulatedOffline,
   } = useAppPreferences();
   const { session } = useAuth();
+  const home = useFamilyHome();
   const { pushToast } = useToastStore();
   const webglSupported = useWorldStore((s) => s.webglSupported);
   const deviceTier = useWorldStore((s) => s.deviceTier);
@@ -34,7 +37,7 @@ export const SettingsPage: React.FC = () => {
   const setReducedMotion = useWorldStore((s) => s.setReducedMotion);
   const is3DShowing = webglSupported && !prefer2DFallback && exploreWorldMode;
 
-  const { data: devices = [] } = useQuery({
+  const { data: devices = [], refetch: refreshDevices } = useQuery({
     queryKey: ['devices'],
     queryFn: familyService.getDeviceSessions,
   });
@@ -52,10 +55,11 @@ export const SettingsPage: React.FC = () => {
             <h2 className="font-display [overflow-wrap:anywhere]">
               {session.kind === 'member' ? session.name || 'Apnaa account' : 'Demo session'}
             </h2>
-            <p className="mt-1 text-sm text-[var(--room-muted)]">These rooms use sample family data.</p>
+            <p className="mt-1 text-sm text-[var(--room-muted)]">{home ? home.active.name : 'These rooms use sample family data.'}</p>
           </div>
           <SignOutButton className="glass-link" />
         </section>
+        <FamilySwitcher />
         {/* 3D World & Motion Comfort */}
         <section data-room-action="motion" tabIndex={-1} className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
           <div className="flex items-center justify-between gap-2">
@@ -225,7 +229,7 @@ export const SettingsPage: React.FC = () => {
           </h3>
           <div className="mt-3 divide-y divide-white/10 rounded-[var(--radius-md)] border border-white/12 bg-black/20">
             {devices.map((dev) => (
-              <div key={dev.id} className="flex items-center justify-between p-3.5 text-sm">
+              <div key={dev.id} className="flex flex-wrap gap-2 items-center justify-between p-3.5 text-sm">
                 <div className="flex items-center gap-3">
                   <Smartphone className="h-4.5 w-4.5 text-[var(--room-accent)]" />
                   <div>
@@ -236,8 +240,16 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 </div>
                 <span className="rounded-full bg-[#3B6654]/40 px-2.5 py-0.5 text-xs font-medium text-[#9FD1B9]">
-                  Verified
+                  {dev.isCurrent ? 'This session' : 'Registered'}
                 </span>
+                {home && !dev.isCurrent && <button className="glass-link" onClick={async () => {
+                  if (!window.confirm('Sign out this device? It will need to sign in again.')) return;
+                  try {
+                    await apnaaApi.revokeDevice(dev.id);
+                    await refreshDevices();
+                    pushToast('Device signed out.', 'success');
+                  } catch { pushToast('Could not sign out this device.', 'warning'); }
+                }}>Sign out</button>}
               </div>
             ))}
           </div>

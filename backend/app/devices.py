@@ -66,6 +66,15 @@ async def register(body: Registration, s: Auth, db: DB) -> Public:
     return device
 
 
+@router.get("/devices/current")
+async def current_device(s: Auth, db: DB) -> Public | None:
+    if not s.device_id:
+        return None
+    device = await db.get(Device, s.device_id)
+    check(device and device.user_id == s.user_id and not device.revoked_at, 401, "revoked")
+    return device
+
+
 @router.get("/devices")
 async def devices(
     s: Auth, db: DB, limit: PageLimit = 50, offset: PageOffset = 0

@@ -1,5 +1,6 @@
+import { useToastStore } from '@/components/feedback/Toast';
 import { create } from 'zustand';
-import { apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
+import { directChat, apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
 import { MOCK_MEMBERS } from '@/services/mockData';
 import type { CallParticipant, CallSession } from '@/types/domain';
 
@@ -8,7 +9,9 @@ interface CallState {
   isMinimized: boolean;
   startOutgoingCall: (mode: 'voice' | 'video', title: string, memberIds: string[]) => void;
   simulateIncomingCall: (mode: 'voice' | 'video') => void;
-  receiveIncomingCall: (callId: string) => Promise<void>;
+  handleCallEvent: (callId: string, state: string) => Promise<void>;
+  remote: MediaStream | null;
+  local: MediaStream | null;
   acceptIncomingCall: () => void;
   endCall: () => void;
   toggleMute: () => void;
@@ -22,6 +25,7 @@ let localStream: MediaStream | null = null;
 let activeCallId: string | null = null;
 
 function cleanupMedia() {
+  if (activeSocket) activeSocket.onclose = null;
   activeSocket?.close();
   activeSocket = null;
   activePc?.close();
@@ -39,24 +43,35 @@ async function openSignaling(
 ) {
   cleanupMedia();
   activeCallId = callId;
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: mode === 'video',
-    });
-  } catch {
-    localStream = null;
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+  if (activeCallId !== callId) {
+    stream.getTracks().forEach(t => t.stop());
+    return;
   }
-
+  const settings = useCallStore.getState().session?.participants[0];
+  stream.getAudioTracks().forEach(track => { track.enabled = !settings?.isMuted; });
+  stream.getVideoTracks().forEach(track => { track.enabled = !!settings?.isVideoOn; });
+  localStream = stream;
+  useCallStore.setState({ local: stream });
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
   });
   activePc = pc;
+  pc.ontrack = event => {
+    if (activePc === pc) useCallStore.setState({ remote: event.streams[0] });
+  };
+  pc.onconnectionstatechange = () => {
+    if (activePc !== pc) return;
+    if (pc.connectionState === 'connected') onConnected();
+    if (pc.connectionState === 'failed') useCallStore.getState().endCall();
+  };
   localStream?.getTracks().forEach((track) => pc.addTrack(track, localStream!));
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const ws = new WebSocket(`${proto}//${location.host}/api/v1/calls/${encodeURIComponent(callId)}/signaling`);
   activeSocket = ws;
+  ws.onclose = () => { if (activeSocket === ws) useCallStore.getState().endCall(); };
+  const candidates: RTCIceCandidateInit[] = [];
 
   pc.onicecandidate = (ev) => {
     if (ev.candidate && ws.readyState === WebSocket.OPEN) {
@@ -67,7 +82,6 @@ async function openSignaling(
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(ev.data) as { type: string; data?: string };
     if (msg.type === 'ready') {
-      onConnected();
       if (isCaller) {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -81,7 +95,10 @@ async function openSignaling(
     } else if (msg.type === 'answer' && msg.data) {
       await pc.setRemoteDescription(JSON.parse(msg.data) as RTCSessionDescriptionInit);
     } else if (msg.type === 'ice' && msg.data) {
-      await pc.addIceCandidate(JSON.parse(msg.data) as RTCIceCandidateInit);
+      candidates.push(JSON.parse(msg.data) as RTCIceCandidateInit);
+    }
+    if (pc.remoteDescription) {
+      for (const candidate of candidates.splice(0)) await pc.addIceCandidate(candidate);
     }
   };
 }
@@ -102,23 +119,20 @@ const buildParticipants = (memberIds: string[], videoOn: boolean): CallParticipa
 };
 
 export const useCallStore = create<CallState>((set, get) => ({
-  session: null,
+  session: null, local: null, remote: null,
   isMinimized: false,
   startOutgoingCall: (mode, title, memberIds) => {
     if (isLiveSession()) {
       void (async () => {
         const ctx = await ensureLiveContext();
-        const convs = await apnaaApi.conversations(ctx.familyId);
-        let direct = convs.find((c) => c.kind === 'direct');
-        if (!direct && memberIds.length) {
-          const target = memberIds.find((id) => id !== ctx.userId) ?? ctx.userId;
-          if (target !== ctx.userId) {
-            direct = await apnaaApi.createConversation(ctx.familyId, 'direct', [ctx.userId, target]);
-          }
-        }
-        if (!direct) return;
+        const targets = memberIds.filter(id => id !== ctx.userId);
+        if (targets.length !== 1) throw new Error('Choose one family member.');
+        const direct = await directChat(targets[0]);
         const call = await apnaaApi.startCall(direct.id, mode);
         activeCallId = call.id;
+        window.setTimeout(() => {
+          if (activeCallId === call.id && get().session?.status === 'outgoing') get().endCall();
+        }, 60000);
         set({
           isMinimized: false,
           session: {
@@ -140,7 +154,7 @@ export const useCallStore = create<CallState>((set, get) => ({
             quality: 'excellent',
           },
         });
-      })();
+      })().catch(() => useToastStore.getState().pushToast('Could not start this call. Choose one available family member.', 'warning'));
       return;
     }
 
@@ -177,8 +191,34 @@ export const useCallStore = create<CallState>((set, get) => ({
       },
     });
   },
-  receiveIncomingCall: async (callId: string) => {
-    const call = await apnaaApi.getCall(callId);
+  handleCallEvent: async (callId, state) => {
+    if (state === 'ended' || state === 'rejected') {
+      if (activeCallId === callId) {
+        cleanupMedia();
+        set({ session: null, local: null, remote: null, isMinimized: false });
+      }
+      return;
+    }
+    if (state === 'active') {
+      const current = get().session;
+      if (current?.id !== callId || current.status !== 'outgoing' || activePc) return;
+      try {
+        await openSignaling(callId, current.mode, true, () => {
+          set(s => s.session?.id === callId ? { session: { ...s.session, status: 'active', startedAt: Date.now() } } : s);
+        });
+      } catch {
+        useToastStore.getState().pushToast('Check camera and microphone access.', 'warning');
+        get().endCall();
+      }
+      return;
+    }
+    if (state !== 'incoming' || get().session) return;
+    const ctx = await ensureLiveContext();
+    const call = await apnaaApi.getCall(callId).catch(() => null);
+    if (!call || call.recipient !== ctx.userId || call.state !== 'incoming' || get().session) return;
+    window.setTimeout(() => {
+      if (activeCallId === callId && get().session?.status === 'incoming') get().endCall();
+    }, Math.max(0, Date.parse(call.expires) - Date.now()));
     activeCallId = call.id;
     set({
       isMinimized: false,
@@ -189,7 +229,7 @@ export const useCallStore = create<CallState>((set, get) => ({
         title: 'Family Call',
         participants: [
           {
-            memberId: call.caller,
+            memberId: ctx.userId,
             name: 'Family Member',
             relationshipLabel: 'Family',
             initials: 'FM',
@@ -208,6 +248,7 @@ export const useCallStore = create<CallState>((set, get) => ({
       const cid = activeCallId;
       void (async () => {
         await apnaaApi.transitionCall(cid, 'accept');
+        if (cid !== activeCallId) return;
         await openSignaling(cid, current.mode, false, () => {
           set((s) =>
             s.session
@@ -215,7 +256,10 @@ export const useCallStore = create<CallState>((set, get) => ({
               : s,
           );
         });
-      })();
+      })().catch(() => {
+        useToastStore.getState().pushToast('Call unavailable. Check microphone and camera access.', 'warning');
+        get().endCall();
+      });
       return;
     }
     set((s) =>
@@ -230,7 +274,7 @@ export const useCallStore = create<CallState>((set, get) => ({
     if (isLiveSession() && cid) {
       void apnaaApi.transitionCall(cid, 'end').catch(() => undefined);
     }
-    set({ session: null, isMinimized: false });
+    set({ session: null, local: null, remote: null, isMinimized: false });
   },
   toggleMute: () =>
     set((s) => {
