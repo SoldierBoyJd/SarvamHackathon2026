@@ -11,11 +11,11 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationError
 from sqlalchemy import select
 
-from .auth import Auth, authenticate, cookie
+from .auth import Auth, authenticate, cookie, digest
 from .core import DB, Input, cfg, check, now, sessions
 from .devices import bound
 from .messages import access, audience
-from .models import Call, CallSeat, Participant, User
+from .models import Call, CallSeat, Device, Participant, Session, User
 from .rate import check_rate
 from .realtime import notify
 
@@ -102,8 +102,11 @@ async def authorized(db, s, cid, lock=False):
     return call, seat
 
 
-async def describe(db, call, s, people, history=False):
-    names = dict((await db.execute(select(User.id, User.name).where(User.id.in_(people)))).all())
+async def describe(db, call, s, people, history=False, names=None):
+    if names is None:
+        names = dict(
+            (await db.execute(select(User.id, User.name).where(User.id.in_(people)))).all()
+        )
     mine = people[s.user_id]
     result = {
         "id": call.id,
@@ -129,21 +132,21 @@ async def describe(db, call, s, people, history=False):
             if mine.state == "incoming" and not present(mine)
             else ("ended" if mine.state == "joined" and not present(mine) else mine.state)
         )
-    elif mine.state == "joined":
-        result["ice_servers"] = await ice_servers()
     return result
 
 
-async def announce(db, call, s, people):
+async def announce(db, call, s, people, include_ice):
     await db.flush()
     result = await describe(db, call, s, people)
     await db.commit()
     notify(people, call.conversation_id, {"type": "call", "id": str(call.id), "state": call.state})
+    if include_ice and people[s.user_id].state == "joined":
+        result["ice_servers"] = await ice_servers()
     return result
 
 
 @router.post("")
-async def start(body: Start, s: Auth, db: DB):
+async def start(body: Start, s: Auth, db: DB, include_ice: bool = True):
     await access(db, s, body.conversation_id, True)
     users = sorted(await audience(db, body.conversation_id))
     check(2 <= len(users) <= MAX_SEATS, 409, "call_size")
@@ -183,7 +186,15 @@ async def start(body: Start, s: Auth, db: DB):
         )
         db.add(person)
         people[uid] = person
-    return await announce(db, call, s, people)
+    return await announce(db, call, s, people, include_ice)
+
+
+@router.get("/ice")
+async def prepare_ice(s: Auth, db: DB):
+    bound(s)
+    check(await check_rate(("turn", s.user_id), 20), 429, "rate_limit")
+    await db.commit()
+    return await ice_servers()
 
 
 @router.get("/live")
@@ -227,19 +238,40 @@ async def history(family_id: UUID, s: Auth, db: DB):
         .order_by(Call.created_at.desc())
         .limit(15)
     )
-    return [await describe(db, c, s, await seats(db, c.id), True) for c in calls]
+    # Load all rosters and names together so opening Calls doesn't queue up
+    # two extra database round trips per recent call during the first dial.
+    recent = calls.all()
+    if not recent:
+        return []
+    rosters = {c.id: {} for c in recent}
+    names = {}
+    rows = await db.execute(
+        select(CallSeat, User.name)
+        .join(User, User.id == CallSeat.user_id)
+        .where(CallSeat.call_id.in_(rosters))
+    )
+    for seat, name in rows:
+        rosters[seat.call_id][seat.user_id] = seat
+        names[seat.user_id] = name
+    return [await describe(db, c, s, rosters[c.id], True, names) for c in recent]
 
 
 @router.get("/{cid}")
-async def info(cid: UUID, s: Auth, db: DB):
+async def info(cid: UUID, s: Auth, db: DB, include_ice: bool = True):
     call, _ = await authorized(db, s, cid)
     people = await seats(db, cid)
     check(sum(present(p) for p in people.values()) >= 2, 409, "closed")
-    return await describe(db, call, s, people)
+    result = await describe(db, call, s, people)
+    if include_ice and people[s.user_id].state == "joined":
+        await db.commit()
+        result["ice_servers"] = await ice_servers()
+    return result
 
 
 @router.post("/{cid}/{action}")
-async def transition(cid: UUID, action: Literal["accept", "reject", "end"], db: DB, s: Auth):
+async def transition(
+    cid: UUID, action: Literal["accept", "reject", "end"], db: DB, s: Auth, include_ice: bool = True
+):
     call, me = await authorized(db, s, cid, True)
     people = await seats(db, cid)
     if action != "end":
@@ -262,11 +294,43 @@ async def transition(cid: UUID, action: Literal["accept", "reject", "end"], db: 
             for p in remaining:
                 p.state = "missed" if p.state == "incoming" else call.state
                 p.departed = now()
-    return await announce(db, call, s, people)
+    return await announce(db, call, s, people, include_ice and action == "accept")
 
 
 # Each socket belongs to one authenticated device. Only accepted peers exchange signaling.
 peers = {}
+
+
+async def authorized_pair(cid, uid, raw, dest, token):
+    """Check both socket bindings in one snapshot instead of serial lookups per frame."""
+    stamp = now()
+    stmt = (
+        select(Session.user_id, Session.digest)
+        .join(Device, Device.id == Session.device_id)
+        .join(CallSeat, (CallSeat.call_id == cid) & (CallSeat.user_id == Session.user_id))
+        .join(Call, Call.id == CallSeat.call_id)
+        .join(
+            Participant,
+            (Participant.conversation_id == Call.conversation_id)
+            & (Participant.user_id == Session.user_id),
+        )
+        .where(
+            Session.digest.in_([digest(raw), digest(token)]),
+            Session.revoked.is_(False),
+            Session.expires > stamp,
+            Device.revoked_at.is_(None),
+            Device.user_id == Session.user_id,
+            CallSeat.device_id == Device.id,
+            CallSeat.state == "joined",
+            CallSeat.expires > stamp,
+            Call.expires > stamp,
+            Call.state == "active",
+        )
+    )
+    async with sessions() as db:
+        valid = set((await db.execute(stmt)).all())
+    check((uid, digest(raw)) in valid)
+    return (dest, digest(token)) in valid
 
 
 async def peer(raw, cid, renew=False):
@@ -312,7 +376,8 @@ async def signaling(ws: WebSocket, cid: UUID):
             if room != cid or other == uid:
                 continue
             try:
-                await peer(token, cid)
+                if not await authorized_pair(cid, uid, raw, other, token):
+                    continue
                 offer = uid == caller or (other != caller and uid < other)
                 await send(target, {"type": "ready", "peer": str(uid), "offer": not offer})
                 await send(ws, {"type": "ready", "peer": str(other), "offer": offer})
@@ -332,7 +397,6 @@ async def signaling(ws: WebSocket, cid: UUID):
                 continue
             check(len(data) <= 65536 and await check_rate(("ice", uid), 480))
             signal = Signal.model_validate_json(data)
-            await peer(raw, cid)
             dest = signal.target
             if dest is None:
                 targets = [u for room, u in peers if room == cid and u != uid]
@@ -341,9 +405,11 @@ async def signaling(ws: WebSocket, cid: UUID):
             check(dest != uid)
             pair = peers.get((cid, dest))
             if not pair:
+                await peer(raw, cid)
+                continue
+            if not await authorized_pair(cid, uid, raw, dest, pair[1]):
                 continue
             try:
-                await peer(pair[1], cid)
                 event = signal.model_dump(exclude={"target"})
                 if signal.target:
                     event["peer"] = str(uid)

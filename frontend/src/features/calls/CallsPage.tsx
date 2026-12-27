@@ -209,7 +209,9 @@ export const CallsPage: React.FC = () => {
           const others = item.people.filter(p => p.id !== selfId);
           const outgoing = item.caller === selfId;
           const name = others.map(p => p.name).join(', ');
-          const label = item.state === 'missed' ? 'Missed' : item.state === 'rejected' ? 'Declined' : outgoing ? 'Outgoing' : 'Incoming';
+          const direction = outgoing ? 'Outgoing' : 'Incoming';
+          const label = item.state === 'missed' ? 'Missed' : item.state === 'rejected' ? 'Declined'
+            : ['left', 'ended'].includes(item.state) ? direction + ' · Call ended' : direction;
           const Icon = item.mode === 'voice'?Phone:Video;
           return <div key={item.id} className="recent-dial">
             <div><strong>{name}</strong>

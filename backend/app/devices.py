@@ -6,13 +6,13 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import AfterValidator, Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .auth import Auth, Rename
 from .core import DB, Input, Label, check, now
 from .families import PageLimit, PageOffset, permit
-from .models import Audit, Device, FamilyKeyBox, Member, Package, Session
+from .models import Audit, Device, FamilyKeyBox, Member, Package, PushSubscription, Session
 
 router = APIRouter()
 
@@ -128,6 +128,7 @@ async def revoke(did: UUID, s: Auth, db: DB) -> bool:
     device = await db.get(Device, did, with_for_update=True)
     check(device and device.user_id == s.user_id, 404, "not_found")
     device.revoked_at = now()
+    await db.execute(delete(PushSubscription).where(PushSubscription.device_id == did))
     await db.execute(update(Session).where(Session.device_id == did).values(revoked=True))
     db.add(Audit(actor=s.user_id, action="revoke_device", target=did))
     return True

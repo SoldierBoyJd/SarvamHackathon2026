@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import UTC, datetime
 from typing import Annotated, Literal
@@ -5,8 +6,8 @@ from uuid import UUID, uuid4
 
 import certifi
 from fastapi import Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import DateTime, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -19,7 +20,7 @@ class Settings(BaseSettings):
     database_url: SecretStr
     migration_url: SecretStr | None = None
     session_secret: SecretStr = Field(min_length=32)
-    origins: list[str] = ["http://localhost:5173"]
+    origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     base_url: str = "http://localhost:8000"
     redis_url: SecretStr = SecretStr("")
     cookie_secure: bool = True
@@ -47,6 +48,19 @@ class Settings(BaseSettings):
     max_milli_per_clip: int = Field(default=0, ge=0)
     max_milli_per_translate: int = Field(default=0, ge=0)
     max_milli_per_summary: int = Field(default=0, ge=0)
+    vapid_private_key: SecretStr = SecretStr("")
+    vapid_public_key: str = ""
+    vapid_subject: str = ""
+
+    @field_validator("origins", mode="before")
+    @classmethod
+    def parse_origins(cls, value):
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if value.startswith(("https://", "http://")) and "," not in value:
+            return [value]
+        return json.loads(value)
 
 
 cfg = Settings()

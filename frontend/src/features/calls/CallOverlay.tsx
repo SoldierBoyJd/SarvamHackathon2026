@@ -77,7 +77,7 @@ function Sound({stream,name,sink}:{stream:MediaStream;name:string;sink:string}) 
     // Listen for tracks becoming active after being muted at the network layer.
     stream.getAudioTracks().forEach(t => { t.addEventListener('unmute', play); });
     // Try playing immediately — if no audio tracks yet, the browser will play once they arrive.
-    void audio.play().then(() => setBlocked(false)).catch(() => undefined);
+    play();
     return () => {
       stream.removeEventListener('addtrack',play);
       stream.getAudioTracks().forEach(t => { t.removeEventListener('unmute', play); });

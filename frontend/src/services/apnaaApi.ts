@@ -173,6 +173,10 @@ async function request<T>(
 }
 
 export const apnaaApi = {
+  pushStatus: () => request<{ public_key: string | null; subscribed: boolean }>('push/status'),
+  subscribe: (endpoint: string, keys: Record<string, string>) =>
+    request<boolean>('push/subscribe', { endpoint, keys }),
+  unsubscribe: () => request<boolean>('push/unsubscribe', {}),
   exchange: (accessToken: string, username?: string, discoverable = false) =>
     request<Account>('auth/session/exchange', {
       access_token: accessToken, username, discoverable,
@@ -248,13 +252,14 @@ export const apnaaApi = {
     allPages<{ id: string; author_id: string; created_at: string; ciphertext: string }>(
       section + '/' + encodeURIComponent(id) + '/responses'),
   completeActivity: (id: string) => request<boolean>(`activities/${encodeURIComponent(id)}/complete`, {}),
+  callIce: () => request<RTCIceServer[]>('calls/ice'),
   startCall: (conversationId: string, mode: 'voice' | 'video') =>
-    request<CallInfo>('calls', { conversation_id: conversationId, mode }),
+    request<CallInfo>('calls?include_ice=false', { conversation_id: conversationId, mode }),
   ringing: () => request<CallInfo | null>('calls/live'),
   callHistory: (family: string) => request<CallInfo[]>('calls/history?family_id=' + encodeURIComponent(family)),
-  getCall: (callId: string) => request<CallInfo>(`calls/${encodeURIComponent(callId)}`),
+  getCall: (callId: string) => request<CallInfo>(`calls/${encodeURIComponent(callId)}?include_ice=false`),
   transitionCall: (callId: string, action: 'accept' | 'reject' | 'end') =>
-    request<CallInfo>(`calls/${encodeURIComponent(callId)}/${action}`, {}),
+    request<CallInfo>(`calls/${encodeURIComponent(callId)}/${action}${action === 'accept' ? '?include_ice=false' : ''}`, {}),
   transcribe: (body: {
     operation_id: string;
     consent_id: string;

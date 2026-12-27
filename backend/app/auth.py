@@ -11,11 +11,11 @@ import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import Field
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .core import DB, Input, Label, cfg, check, now
-from .models import Audit, Device, Session, User
+from .models import Audit, Device, PushSubscription, Session, User
 
 router = APIRouter(prefix="/auth")
 issuer = cfg.supabase_url.rstrip("/") + "/auth/v1"
@@ -217,6 +217,8 @@ async def rename(body: Rename, db: DB, s: Auth) -> Profile:
 @router.post("/logout")
 async def logout(db: DB, s: Auth, response: Response) -> bool:
     s.revoked = True
+    if s.device_id:
+        await db.execute(delete(PushSubscription).where(PushSubscription.device_id == s.device_id))
     db.add(Audit(actor=s.user_id, action="logout", target=s.id))
     response.delete_cookie(
         cookie, path="/", secure=cfg.cookie_secure, httponly=True, samesite="lax"

@@ -9,13 +9,24 @@ Python 3.14, FastAPI, SQLAlchemy 2, asyncpg and Alembic. Run commands from backe
 3. In PowerShell run
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\alembic upgrade head
-.venv\Scripts\python -m uvicorn app.main:app --no-access-log --ws-max-size 65536 --ws-max-queue 8
+if (!(Test-Path .\.venv\Scripts\python.exe)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m ensurepip --upgrade
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --no-access-log --ws-max-size 65536 --ws-max-queue 8
 ```
 
 Visit /health, /ready and /docs. Alternatively run docker compose run --rm api alembic upgrade head then docker compose up api. Use one worker. The frontend Vite server forwards /api/v1 to loopback port 8000.
+
+Use the project interpreter explicitly on Windows to avoid global package conflicts and PATH issues. Local migrations use .env or process variables. To check an existing production database using backend/.env.production, run the following from backend.
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic -x env=production current
+.\.venv\Scripts\python.exe -m alembic heads
+```
+
+Only when intentionally applying reviewed production migrations, replace `current` with `upgrade head`. Keep .env.production private. ORIGINS accepts one exact URL or a JSON list of allowed origins.
 
 4. Configure Supabase before exchanging identity tokens. Storage and transcription remain unavailable until separately configured. Run the [test suite](docs/TESTING_STRATEGY.md) against a separate migrated database.
 
@@ -31,3 +42,5 @@ Visit /health, /ready and /docs. Alternatively run docker compose run --rm api a
 ## Release gates
 
 Live provider interoperability, reviewed client encryption, device key verification, end-user consent UX, WebRTC connectivity and media security, backup restoration and representative load tests are outstanding. Do not enable private production use yet.
+
+See [Calls and Web Push](docs/CALLS_AND_PUSH.md) for deployment settings and browser verification.

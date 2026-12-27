@@ -6,14 +6,14 @@ type Signal = { type: string; peer: string; offer?: boolean; data: string };
 type Link = {
   pc: RTCPeerConnection;
   remote: Remote;
-  audio: RTCRtpSender;
-  video: RTCRtpSender;
+  audio?: RTCRtpSender;
+  video?: RTCRtpSender;
   offer: boolean;
   queue: Promise<void>;
   pending: RTCIceCandidateInit[];
   restart?: number;
   iceFlush?: number;
-  iceBatch: RTCIceCandidate[];
+  iceBatch: RTCIceCandidateInit[];
 };
 
 const FALLBACK_ICE: RTCIceServer[] = [
@@ -218,12 +218,14 @@ export class CallTransport {
     const pc = new RTCPeerConnection({
       iceServers,
       bundlePolicy: 'max-bundle',
-      iceCandidatePoolSize: 4,
+      iceCandidatePoolSize: 1,
     });
     const local = this.stream;
     const options: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
-    const audio = pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', options).sender;
-    const video = pc.addTransceiver(local.getVideoTracks()[0] ?? 'video', options).sender;
+    // Only the offerer creates m-lines. An answerer's addTransceiver() would
+    // create separate, unassociated senders that never appear in the answer.
+    const audio = offer ? pc.addTransceiver(local.getAudioTracks()[0] ?? 'audio', options).sender : undefined;
+    const video = offer ? pc.addTransceiver(local.getVideoTracks()[0] ?? 'video', options).sender : undefined;
     const remote: Remote = {
       connected: false,
       stream: new MediaStream(),
@@ -259,24 +261,21 @@ export class CallTransport {
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.links.get(id) !== link) return;
       // Batch ICE candidates and flush together to reduce signaling round-trips.
-      link.iceBatch.push(event.candidate);
-      clearTimeout(link.iceFlush);
+      link.iceBatch.push(event.candidate.toJSON());
+      if (link.iceFlush !== undefined) return;
       link.iceFlush = window.setTimeout(() => {
+        link.iceFlush = undefined;
         if (this.links.get(id) !== link || !link.iceBatch.length) return;
-        const batch = link.iceBatch.splice(0);
-        for (const candidate of batch) this.send(id, 'ice', candidate);
-      }, 20);
+        this.send(id, 'ice', link.iceBatch.splice(0));
+      }, 5);
     };
     pc.ontrack = (event) => {
       if (this.links.get(id) !== link) return;
-      if (!remote.stream.getTracks().some((t) => t.id === event.track.id)) {
-        remote.stream.addTrack(event.track);
-      }
-      // Trigger publish when the track becomes live (e.g. video enabled mid-call).
-      event.track.onunmute = () => {
-        if (this.links.get(id) === link) this.publish();
-      };
-      // Also publish immediately so the UI can react to the new track kind.
+      // A mutated MediaStream keeps its identity and would be skipped by merge().
+      remote.stream = new MediaStream([
+        ...remote.stream.getTracks().filter(t => t.kind !== event.track.kind),
+        event.track,
+      ]);
       this.publish();
     };
     pc.onconnectionstatechange = handleState;
@@ -306,12 +305,24 @@ export class CallTransport {
       link.remote.sharing = body.sharing === true;
       this.publish();
     } else if (type === 'ice') {
-      if (!pc.remoteDescription) link.pending.push(body);
-      else await pc.addIceCandidate(body).catch(() => undefined);
+      for (const candidate of Array.isArray(body) ? body : [body]) {
+        if (!pc.remoteDescription) link.pending.push(candidate);
+        else await pc.addIceCandidate(candidate).catch(() => undefined);
+      }
     } else if ((type === 'offer' && !link.offer) || (type === 'answer' && link.offer)) {
       if (body.type !== type) return;
       await pc.setRemoteDescription(body);
       if (type === 'offer') {
+        // Bind local media to the transceivers associated with the remote offer.
+        // Reserve both directions even on voice calls so camera upgrade works.
+        await Promise.all(pc.getTransceivers().map(async transceiver => {
+          const kind = transceiver.receiver.track.kind;
+          if (transceiver.mid === null || (kind !== 'audio' && kind !== 'video')) return;
+          transceiver.direction = 'sendrecv';
+          link[kind] = transceiver.sender;
+          const track = this.stream.getTracks().find(t => t.kind === kind) ?? null;
+          await transceiver.sender.replaceTrack(track);
+        }));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         if (this.links.get(id) === link) this.send(id, 'answer', answer);
@@ -330,7 +341,7 @@ export class CallTransport {
   async replace(kind: 'video' | 'audio', track: MediaStreamTrack | null, stream: MediaStream) {
     this.stream = stream;
     const results = await Promise.allSettled(
-      [...this.links.values()].map((link) => link[kind].replaceTrack(track)),
+      [...this.links.values()].map((link) => link[kind]?.replaceTrack(track)),
     );
     if (results.some((x) => x.status === 'rejected')) this.socket?.close();
   }

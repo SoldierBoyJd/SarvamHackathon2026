@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, BackgroundTasks, Query
 from pydantic import AwareDatetime, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -13,6 +13,7 @@ from .core import DB, Input, check
 from .devices import Envelope, bound
 from .families import PageLimit, PageOffset, permit
 from .models import Conversation, Delivery, Device, Member, Message, Operation, Participant
+from .push import message_alert
 from .realtime import notify
 
 router = APIRouter()
@@ -168,7 +169,7 @@ def item(m, op, uid):
 
 
 @router.post("/sync/push")
-async def push(body: Send, db: DB, s: Auth) -> Item:
+async def push(body: Send, db: DB, s: Auth, tasks: BackgroundTasks) -> Item:
     check(body.device_id == bound(s))
     family = await access(db, s, body.resource_id, True)
     fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
@@ -203,14 +204,25 @@ async def push(body: Send, db: DB, s: Auth) -> Item:
     result = item(m, op, s.user_id)
     users = await audience(db, m.conversation_id)
     await db.commit()
-    notify(users, m.conversation_id)
+    recipients = [uid for uid in users if uid != s.user_id]
+    notify([s.user_id], m.conversation_id)
+    notify(
+        recipients,
+        m.conversation_id,
+        {
+            "type": "message",
+            "thread": str(m.conversation_id),
+            "id": str(m.id),
+        },
+    )
+    tasks.add_task(message_alert, recipients, m.conversation_id, m.id)
     return result
 
 
 @router.post("/conversations/{cid}/messages")
-async def send(cid: UUID, body: Send, db: DB, s: Auth) -> Item:
+async def send(cid: UUID, body: Send, db: DB, s: Auth, tasks: BackgroundTasks) -> Item:
     check(body.resource_id == cid, 422, "mismatch")
-    return await push(body, db, s)
+    return await push(body, db, s, tasks)
 
 
 @router.get("/sync/status")

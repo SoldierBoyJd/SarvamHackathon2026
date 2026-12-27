@@ -31,6 +31,9 @@ interface CallState extends MediaFlags {
   toggleMinimize: () => void;
 }
 type Attempt = {
+  ice?: Promise<RTCIceServer[]>;
+  dialed?: CallInfo;
+  leftNotice?: number;
   id?: string;
   user?: string;
   answering?: boolean;
@@ -83,12 +86,15 @@ function finish(message?: string, signal = true) {
   current = undefined;
   sequence++;
   clearTimeout(attempt?.deadline);
+  clearTimeout(attempt?.leftNotice);
   clearInterval(attempt?.sync);
   attempt?.transport?.close();
   stop(state.local);
   update(initial);
   if (signal && attempt?.id) sendEnd(attempt.id, state.session?.status === 'incoming' ? 'reject' : 'end');
-  if (message) warn(message);
+  if (message === 'Call ended.' || message === 'Call declined.') {
+    useToastStore.getState().pushToast(message, 'info');
+  } else if (message) warn(message);
 }
 
 function timeout(attempt: Attempt, ms: number, message: string) {
@@ -207,14 +213,30 @@ async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: strin
   } finally { if (attempt === current) update({ switching: false }); }
 }
 
-function connect(attempt: Attempt, call: CallInfo) {
+async function connect(attempt: Attempt, call: CallInfo) {
   if (current !== attempt || !read().local) return;
   const people = call.people.filter(p => p.id !== attempt.user);
+  const previous = read().session?.people;
+  for (const p of people) {
+    if (p.state === 'left' && previous?.some(old => old.id === p.id && old.state === 'joined')) {
+      const notice = p.name + ' left the call.';
+      if (read().isMinimized) useToastStore.getState().pushToast(notice, 'info');
+      else {
+        clearTimeout(attempt.leftNotice);
+        update({ notice });
+        attempt.leftNotice = window.setTimeout(() => {
+          if (current === attempt && read().notice === notice) update({ notice: '' });
+        }, 3500);
+      }
+    }
+  }
   session({ people });
   if (attempt.transport) { attempt.transport.updateRoster(call); return; }
   session({ status: 'connecting' });
   timeout(attempt, 40000, 'Could not establish a media connection. Try another network or check the relay configuration.');
-  attempt.transport = new CallTransport(call, read().local!, flags(), peers => {
+  const servers = await attempt.ice;
+  if (current !== attempt || attempt.transport || !read().local) return;
+  attempt.transport = new CallTransport({ ...call, ice_servers: servers?.length ? servers : call.ice_servers }, read().local!, flags(), peers => {
     if (attempt !== current) return;
     update({ peers });
     const status = read().session;
@@ -248,6 +270,11 @@ async function syncCall(id?: string, state?: string) {
   if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
   const seq = ++sequence;
   try {
+    // The server has already committed acceptance. Open signaling while the
+    // refreshed roster is in flight rather than waiting another HTTP round trip.
+    if (attempt?.dialed && state === 'active' && id === attempt.id && !attempt.transport) {
+      await connect(attempt, attempt.dialed);
+    }
     const context = await ensureLiveContext();
     if (seq !== sequence || current !== attempt) return;
     const call = attempt?.id ? await api.getCall(attempt.id) : await api.ringing();
@@ -269,7 +296,7 @@ async function syncCall(id?: string, state?: string) {
       attempt.lastSync = Date.now();
       if (call.state === 'active' && !attempt.answering) {
         if (read().session?.status === 'incoming') finish('Answered on another device.', false);
-        else connect(attempt, call);
+        else await connect(attempt, call);
       }
     }
   } catch (error) {
@@ -300,22 +327,25 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
     const participants = [...new Set([ctx.userId, ...ids])];
     if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
     timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
-    if (!await capture(attempt, mode === 'video', participants.length > 2)) return;
-    if (current !== attempt) return;
-    const others = participants.filter(uid => uid !== ctx.userId);
-    let chat = conversation;
-    if (!chat && others.length === 1) chat = (await directChat(others[0])).id;
-    if (!chat) {
+    attempt.ice = api.callIce().catch(() => []);
+    const resolveChat = async () => {
+      if (conversation) return conversation;
+      const others = participants.filter(uid => uid !== ctx.userId);
+      if (others.length === 1) return (await directChat(others[0])).id;
       const chats = await api.conversations(ctx.familyId);
       if (current !== attempt) return;
       const match = chats.find(c => !c.archived && c.kind === 'group' && c.participant_ids.length === participants.length &&
         participants.every(id => c.participant_ids.includes(id)));
-      chat = (match ?? await api.createConversation(ctx.familyId, 'group', participants)).id;
-    }
-    if (current !== attempt) return;
+      return (match ?? await api.createConversation(ctx.familyId, 'group', participants)).id;
+    };
+    const [captured, chat] = await Promise.all([
+      capture(attempt, mode === 'video', participants.length > 2), resolveChat(),
+    ]);
+    if (!captured || !chat || current !== attempt) return;
     const call = await api.startCall(chat, mode);
     if (current !== attempt) { sendEnd(call.id, 'end'); return; }
     attempt.id = call.id;
+    attempt.dialed = call;
     session({ id: call.id, status: 'outgoing', people: call.people.filter(p => p.id !== ctx.userId) });
     timeout(attempt, 60000, 'No answer.');
     monitor(attempt);
@@ -333,12 +363,13 @@ async function answer(audioOnly = false) {
   sequence++;
   session({ status: 'preparing' });
   try {
+    attempt.ice = api.callIce().catch(() => []);
     if (!await capture(attempt, incoming.mode === 'video' && !audioOnly, incoming.people.length > 1)) return;
     const call = await api.transitionCall(attempt.id, 'accept');
     if (current !== attempt) return;
     attempt.answering = false;
     attempt.lastSync = Date.now();
-    connect(attempt, call);
+    await connect(attempt, call);
   } catch (error) {
     if (current === attempt) finish(explain(error), !(error instanceof ApiError));
   }
@@ -349,7 +380,10 @@ export const useCallStore = create<CallState>(() => ({
   startOutgoingCall: dial,
   acceptIncomingCall: answer,
   handleCallEvent: syncCall,
-  endCall: () => finish(),
+  endCall: () => {
+    const status = read().session?.status;
+    if (status) finish(status === 'incoming' ? 'Call declined.' : 'Call ended.');
+  },
   toggleMinimize: () => update({ isMinimized: !read().isMinimized }),
   toggleMute: () => {
     const mic = read().local?.getAudioTracks()[0];

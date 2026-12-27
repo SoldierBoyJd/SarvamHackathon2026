@@ -89,6 +89,9 @@ test('memory notes, offline copies, answers and attendance survive a refetch', a
   ]) {
     const entries = [], responses = [];
     stub((path, body) => {
+      if (path.endsWith('/encryption-key')) return true;
+      if (path.endsWith('/key-exchange')) return { devices: [], boxes: [], existing: [] };
+      if (path.endsWith('/key-boxes')) return body.boxes.length;
       const list = path.endsWith('/responses') ? responses : entries;
       if (!body) return list;
       const row = { ...body, id: 'id', author_id: user.id, created_at: new Date().toISOString() };

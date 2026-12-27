@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { createApnaaAuth } from '@/services/apnaaAuth';
-import { setLiveSessionActive } from '@/services/apnaaApi';
+import { ApiError, apnaaApi, setLiveSessionActive } from '@/services/apnaaApi';
 
 type Client = ReturnType<typeof createApnaaAuth>;
 type Session =
@@ -57,9 +57,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     async function start() {
       if (!url || !key) return fail('Account setup is incomplete. Please contact the site administrator.');
-      const [{ createApnaaAuth }, { apnaaApi, ApiError }] = await Promise.all([
-        import('@/services/apnaaAuth'), import('@/services/apnaaApi'),
-      ]);
+      // Start the session request while the provider SDK downloads.
+      const profile = callback ? null : apnaaApi.me().then(
+        user => ({ user }), error => ({ error }),
+      );
+      const { createApnaaAuth } = await import('@/services/apnaaAuth');
       if (disposed) return;
       client.current = createApnaaAuth((name, recovering) => {
         if (disposed) return;
@@ -78,8 +80,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       try {
-        const profile = await apnaaApi.me();
-        if (!disposed) setSession({ kind: 'member', name: profile.name });
+        const result = await profile;
+        if (!result || disposed) return;
+        if ('error' in result) throw result.error;
+        setSession({ kind: 'member', name: result.user.name });
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) fail('');
         else fail('We couldn’t reach the Apnaa server. Check your connection and try again.');
@@ -102,7 +106,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     async function check() {
       if (document.hidden) return;
-      const { apnaaApi, ApiError } = await import('@/services/apnaaApi');
       try {
         await apnaaApi.me();
       } catch (e) {

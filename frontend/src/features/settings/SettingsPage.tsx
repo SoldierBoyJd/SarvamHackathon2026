@@ -2,6 +2,7 @@ import { Discovery } from '@/features/families/Invitations';
 import { apnaaApi } from '@/services/apnaaApi';
 import { FamilySwitcher, useFamilyHome } from '@/features/families/FamilyGate';
 import { useAuth } from '@/features/auth/AuthProvider';
+import { MessageNotifications } from './MessageNotifications';
 import { SignOutButton } from '@/features/auth/SignOutButton';
 import { BRAND } from '@/config/brand';
 import { RoomIntro } from '@/components/scene/RoomIntro';
@@ -61,6 +62,7 @@ export const SettingsPage: React.FC = () => {
           <SignOutButton className="glass-link" />
         </section>
         <FamilySwitcher />
+        {home && <MessageNotifications />}
         {home && <details className="invite-ui"><summary>Username &amp; invitation preferences</summary>
           <Discovery user={home.user} onSaved={home.onSaved} /></details>}
         {/* 3D World & Motion Comfort */}

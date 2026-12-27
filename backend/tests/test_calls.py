@@ -41,7 +41,12 @@ async def test_socket_denied():
         assert (await receive())["type"] == "websocket.close"
 
 
-async def test_calls(group):
+async def test_calls(group, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app import calls
+
+    relay = AsyncMock(return_value=[{"urls":"stun:example.test"}])
+    monkeypatch.setattr(calls, "ice_servers", relay)
     a, b, c, fid = group
     for client in group[:3]:
         await register(client)
@@ -49,11 +54,14 @@ async def test_calls(group):
         "conversations",
         json={"kind": "direct", "participant_ids": [a.uid, b.uid], "family_id": fid},
     )
-    r = await a.post("calls", json={"mode": "voice", "conversation_id": chat.json()["id"]})
+    assert (await a.get("calls/ice")).json() == relay.return_value
+    r = await a.post("calls?include_ice=false", json={"mode": "voice", "conversation_id": chat.json()["id"]})
     path = "calls/" + r.json()["id"]
     assert (await c.post(path + "/accept")).status_code == 404
     assert (await a.post(path + "/accept")).status_code == 403
-    assert (await b.post(path + "/accept")).json()["state"] == "active"
+    assert (await b.post(path + "/accept?include_ice=false")).json()["state"] == "active"
+    assert (await a.get(path + "?include_ice=false")).json()["state"] == "active"
+    assert relay.await_count == 1
     async with (
         socket(path + "/signaling", a) as (send, first),
         socket(path + "/signaling", b) as (_, second),

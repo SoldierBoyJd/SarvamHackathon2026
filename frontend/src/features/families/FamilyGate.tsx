@@ -2,6 +2,8 @@ import { setActiveEncryptionFamily, syncFamilyKeys } from '@/crypto/e2eeAdapter'
 import { JoinPanel, Discovery } from './Invitations';
 import { pendingInvite, rememberInvite } from './inviteLink';
 import { useCallStore } from '@/features/calls/callStore';
+import { useToastStore } from '@/components/feedback/Toast';
+import { useNavigate } from 'react-router-dom';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { familyService } from '@/services/familyService';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
@@ -19,6 +21,17 @@ const Home = createContext<(Directory & { active: Profile; openFamily: OpenFamil
 export const useFamilyHome = () => useContext(Home);
 
 export function FamilyGate({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const openMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'open-message' && typeof event.data.thread === 'string') {
+        navigate('/conversations?thread=' + encodeURIComponent(event.data.thread));
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', openMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', openMessage);
+  }, [navigate]);
   const queries = useQueryClient();
   const [directory, setDirectory] = useState<Directory>();
   const [requested, request] = useState<{ id?: string }>({});
@@ -81,7 +94,13 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
         ws.onclose = retry;
-        ws.onopen = () => { delay = 1500; recover(); };
+        ws.onopen = () => {
+          if (disposed) return;
+          delay = 1500;
+          recover();
+          void queries.invalidateQueries({ queryKey: ['messages'] });
+          void queries.invalidateQueries({ queryKey: ['conversations'] });
+        };
         ws.onmessage = event => {
           if (disposed) return;
           const msg = JSON.parse(event.data);
@@ -100,9 +119,14 @@ export function FamilyGate({ children }: { children: ReactNode }) {
               }
             }).catch(() => undefined);
           }
-          if (msg.type === 'sync') {
+          if (msg.type === 'message' || msg.type === 'sync') {
             void queries.invalidateQueries({ queryKey: ['messages'] });
             void queries.invalidateQueries({ queryKey: ['conversations'] });
+            const viewing = location.pathname === '/conversations' &&
+              new URLSearchParams(location.search).get('thread') === msg.thread;
+            if (msg.type === 'message' && !viewing && document.visibilityState === 'visible') {
+              useToastStore.getState().pushToast('New family message', 'info');
+            }
           }
           if (msg.type === 'call' && msg.id) {
             void queries.invalidateQueries({queryKey:['call-history']});
