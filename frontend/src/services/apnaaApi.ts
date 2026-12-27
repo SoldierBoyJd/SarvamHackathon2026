@@ -59,6 +59,16 @@ export interface DeviceRecord {
   platform: string;
   public_identity: string;
 }
+export interface KeyExchangeState {
+  devices: Array<{ id: string; user_id: string; enc_public_key: string }>;
+  boxes: Array<{
+    key_id: string;
+    sender_device_id: string;
+    sender_pub_jwk: string;
+    wrapped_key: string;
+  }>;
+  existing: Array<{ device_id: string; key_id: string }>;
+}
 export type Section = 'events' | 'activities' | 'memories';
 export interface EntryView {
   has_responses?: boolean;
@@ -73,6 +83,9 @@ export interface EntryView {
   attachment_ids: string[];
 }
 export interface CallInfo {
+  created: string;
+  ice_servers?: RTCIceServer[];
+  people: {id: string; name: string; state: string}[];
   id: string;
   conversation_id: string;
   mode: 'voice' | 'video';
@@ -145,6 +158,7 @@ async function request<T>(
 ): Promise<T> {
   const response = await fetch('/api/v1/' + path, {
     credentials: 'include',
+    keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
     ...(body === undefined && method === 'POST' ? {} : {
       method,
       headers: { 'Content-Type': 'application/json', 'X-Apnaa': '1' },
@@ -198,6 +212,19 @@ export const apnaaApi = {
   register: (name: string, platform: string, publicIdentity: string) =>
     request<DeviceRecord>('devices/register', { name, platform, public_identity: publicIdentity }),
   revokeDevice: (deviceId: string) => request<boolean>(`devices/${encodeURIComponent(deviceId)}/revoke`, {}),
+  publishEncKey: (deviceId: string, enc_public_key: string) =>
+    request<boolean>(`devices/${encodeURIComponent(deviceId)}/encryption-key`, { enc_public_key }),
+  keyExchange: (familyId: string) =>
+    request<KeyExchangeState>(`families/${encodeURIComponent(familyId)}/key-exchange`),
+  uploadKeyBoxes: (
+    familyId: string,
+    boxes: Array<{
+      device_id: string;
+      key_id: string;
+      sender_pub_jwk: string;
+      wrapped_key: string;
+    }>,
+  ) => request<number>(`families/${encodeURIComponent(familyId)}/key-boxes`, { boxes }),
   async entries(familyId: string, section: Section) {
     const path = `families/${encodeURIComponent(familyId)}/${section}?limit=50`;
     const items: EntryView[] = [];
@@ -221,6 +248,8 @@ export const apnaaApi = {
   completeActivity: (id: string) => request<boolean>(`activities/${encodeURIComponent(id)}/complete`, {}),
   startCall: (conversationId: string, mode: 'voice' | 'video') =>
     request<CallInfo>('calls', { conversation_id: conversationId, mode }),
+  ringing: () => request<CallInfo | null>('calls/live'),
+  callHistory: (family: string) => request<CallInfo[]>('calls/history?family_id=' + encodeURIComponent(family)),
   getCall: (callId: string) => request<CallInfo>(`calls/${encodeURIComponent(callId)}`),
   transitionCall: (callId: string, action: 'accept' | 'reject' | 'end') =>
     request<CallInfo>(`calls/${encodeURIComponent(callId)}/${action}`, {}),

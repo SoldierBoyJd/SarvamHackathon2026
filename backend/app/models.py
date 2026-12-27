@@ -97,7 +97,19 @@ class Device(Record):
     name: Mapped[str]
     platform: Mapped[str]
     public_identity: Mapped[str] = col(unique=True)
+    enc_public_key: Mapped[str | None]
     revoked_at: Mapped[datetime | None]
+
+
+class FamilyKeyBox(Record):
+    __tablename__ = "family_key_boxes"
+    family_id: Mapped[UUID] = col(FK("families.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[UUID] = col(FK("devices.id", ondelete="CASCADE"), index=True)
+    sender_device_id: Mapped[UUID] = col(FK("devices.id", ondelete="CASCADE"))
+    key_id: Mapped[str]
+    sender_pub_jwk: Mapped[str]
+    wrapped_key: Mapped[str]
+    __table_args__ = (UniqueConstraint("family_id", "device_id", "key_id"),)
 
 
 class Package(Record):
@@ -229,3 +241,14 @@ class Call(Record):
     mode: Mapped[str]
     state: Mapped[str] = col(default="incoming")
     expires: Mapped[datetime]
+
+
+class CallSeat(Base):
+    __tablename__ = "call_seats"
+    call_id: Mapped[UUID] = col(FK("calls.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[UUID] = col(FK("users.id"), primary_key=True, index=True)
+    device_id: Mapped[UUID | None] = col(FK("devices.id"))
+    state: Mapped[str]
+    expires: Mapped[datetime]
+    joined: Mapped[datetime | None]
+    departed: Mapped[datetime | None]

@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     base_url: str = "http://localhost:8000"
     redis_url: SecretStr = SecretStr("")
     cookie_secure: bool = True
+    stun_urls: list[str] = [
+        "stun:stun.l.google.com:19302",
+        "stun:stun1.l.google.com:19302",
+        "stun:stun.cloudflare.com:3478",
+    ]
+    turn_urls: list[str] = []
+    turn_secret: SecretStr = SecretStr("")
+    turn_username: str = ""
+    turn_credential: SecretStr = SecretStr("")
     supabase_url: str = ""
     jwt_audience: str = "authenticated"
     r2_account: str = ""
@@ -74,6 +83,10 @@ async def transaction():
         from .realtime import notify
 
         notify(users, None, {"type": "invitations"})
+    if users := db.info.get("key_updates"):
+        from .realtime import notify
+
+        notify(users, None, {"type": "keys"})
 
 
 DB = Annotated[AsyncSession, Depends(transaction, scope="function")]

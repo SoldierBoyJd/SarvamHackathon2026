@@ -1,0 +1,111 @@
+body:has(.call-room[open]:not(.compact)) { overflow:hidden }
+.call-room {
+  position:fixed; inset:0; z-index:10000; margin:0; width:100%; height:100dvh;
+  max-width:none; max-height:none; border:0; overflow:hidden; color:#fff8ef;
+  padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  background:radial-gradient(ellipse at 50% 36%,#613821dd,#1c100df5 77%), url('/images/apnaa-calls.webp') center/cover;
+  color-scheme:dark;
+}
+.call-room[open] { display:flex; flex-direction:column; gap:14px }
+.call-room::backdrop { background:#190f0b }
+.call-room header,.call-room footer,.call-devices > div { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.call-room header > div { display:grid; min-width:0; gap:3px }
+.call-room header strong { font-size:1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.call-room header small { color:#ffdbb2; font-size:.81rem; font-variant-numeric:tabular-nums }
+.call-room button { cursor:pointer; color:inherit }
+.call-room :focus-visible { outline:2px solid #ffdaa1; outline-offset:2px }
+.call-room button:disabled { opacity:.56; cursor:wait }
+.call-round,.call-action span { height:48px; width:48px; display:grid; place-items:center; background:#fff1e620; border-radius:50%; border:1px solid #fff2dd28; flex:none }
+.call-stage { position:relative; flex:1; min-height:0; display:grid; place-items:center; grid-template:100% / 100% }
+.call-grid { width:100%; height:100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:minmax(0,1fr); gap:10px }
+.call-grid[data-count="1"],.call-grid[data-count="0"] { grid-template-columns:100% }
+.call-grid[data-count="5"] { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.call-tile { position:relative; overflow:hidden; border-radius:22px; display:grid; place-items:center; min-height:0; background:linear-gradient(135deg,#472b20,#23140e); border:1px solid #ffdcc51a }
+.call-person { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; width:100%; padding:12px; min-width:0 }
+.call-person > span {
+  display:grid; place-items:center; width:clamp(54px,11vmin,126px); aspect-ratio:1; border-radius:50%;
+  background:linear-gradient(145deg,#edb987,#7a3f23 82%); color:#fff8e9; font:400 clamp(24px,5vmin,58px)/1 var(--font-display);
+  box-shadow:inset 0 1px 1px #fff2cc80,0 12px 42px #1a0c0959; border:1px solid #ffd89e5e;
+}
+.call-person strong { font:400 clamp(22px,4vmin,46px)/1.06 var(--font-display); max-width:95%; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.call-person small { color:#ffdfc5; max-width:90%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.calling > span { width:clamp(92px,18vmin,176px); margin-bottom:22px }
+.calling strong { font-size:clamp(32px,6vmin,66px) }
+@media (prefers-reduced-motion:no-preference) {
+  [data-motion=full] .calling > span { animation:call-pulse 2.4s ease-out infinite }
+  .call-action span { transition:transform .18s,background-color .18s }
+  .call-action:hover span { transform:translateY(-2px); filter:brightness(1.15) }
+}
+@keyframes call-pulse {
+  0% { box-shadow:0 0 0 0 #ffc18366,0 0 0 10px #ffc18324 }
+  100% { box-shadow:0 0 0 32px transparent,0 0 0 62px transparent }
+}
+.call-room video { position:absolute; inset:0; width:100%; height:100%; max-height:100%; object-fit:cover; background:#120c09 }
+.call-room .presenting video,.call-room .pinned video,.call-grid[data-count="1"] video { object-fit:contain }
+.call-room .mirror { transform:scaleX(-1) }
+.call-preview { position:absolute; right:14px; bottom:14px; height:min(30%,210px); aspect-ratio:4/3; max-width:28%; border:1px solid #fff6e880; border-radius:16px; overflow:hidden; box-shadow:0 8px 24px #120b0759 }
+.call-preview small,.call-badge,.call-pin { position:absolute; left:10px; bottom:10px; padding:6px 10px; color:white; background:#160e0bc4; border-radius:18px; font-size:.75rem; display:flex; align-items:center; gap:6px; max-width:90%; overflow:hidden; white-space:nowrap }
+.call-pin { left:auto; right:10px; top:10px; bottom:auto; padding:7px; height:32px; width:32px }
+.call-room footer { justify-content:center; gap:clamp(4px,2.4vw,28px); flex-wrap:wrap }
+.call-action { display:grid; justify-items:center; gap:5px; min-width:54px }
+.call-action small { font-size:.74rem; line-height:1.4 }
+.call-action svg,.call-round svg { width:21px; height:21px }
+.call-action.hangup span { background:#d53b39 }
+.call-action.answer span { background:#258656 }
+.call-action.off span { background:#fff1de; color:#492715 }
+.call-room.compact[open] {
+  inset:auto 14px max(92px,env(safe-area-inset-bottom)) auto; width:min(370px,calc(100% - 28px)); height:auto;
+  border-radius:26px; flex-direction:row; align-items:center; gap:8px; padding:10px 12px 10px 18px;
+  border:1px solid #ffc89480; box-shadow:0 15px 46px #170b075e; overflow:visible; background:#352118;
+}
+.compact header { flex:1; min-width:0; gap:6px }
+.compact footer { gap:6px; flex-wrap:nowrap }
+.compact .call-action { min-width:0 }
+.compact .call-round,.compact .call-action span { width:44px; height:44px }
+.compact .call-action small { display:none }
+.call-notice,.call-sound { text-align:center; font-size:.84rem; color:#ffe4be }
+.call-sound { position:absolute; top:8%; left:50%; transform:translateX(-50%); z-index:3 }
+.compact .call-sound { top:auto; bottom:102% }
+.call-unlock { display:flex; align-items:center; gap:6px; background:#7a3f23; padding:10px 20px; border-radius:26px; white-space:nowrap }
+.call-devices { position:absolute; bottom:0; width:min(100%,380px); max-height:100%; overflow:auto; background:#2e1e17; padding:18px; border-radius:22px; box-shadow:0 12px 44px #140c0777; border:1px solid #ffcf9755; display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.call-devices label { display:grid; gap:6px; font-size:.86rem; min-width:0 }
+.call-devices select { padding:10px; border-radius:12px; width:100%; font-size:16px; background:#180f0a; color:#fff5ec }
+@media (max-aspect-ratio:1/1) {
+  .call-grid[data-count="2"] { grid-template-columns:100% }
+  .call-grid[data-count="5"] { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .call-preview { height:min(27%,172px); aspect-ratio:3/4; bottom:8px; right:8px }
+}
+@media (max-width:550px) {
+  .call-room[open]:not(.compact) { padding-inline:8px; gap:9px }
+  .call-room header { padding-inline:6px }
+  .call-action { min-width:44px }
+  .call-action span,.call-round { width:44px; height:44px }
+  .call-action small { font-size:.67rem }
+  .call-room footer { gap:6px }
+  .call-preview small { font-size:.6rem; left:4px; bottom:4px; padding:4px }
+  .call-grid { gap:5px }
+  .call-tile { border-radius:15px }
+  .call-tile:has(.call-person) .call-badge { display:none }
+}
+@media (max-height:520px) {
+  .call-room[open]:not(.compact) { padding-block:6px; gap:5px }
+  .call-room header > div { display:flex; gap:10px; align-items:center }
+  .call-action small,.call-tile:has(.call-person) .call-badge { display:none }
+  .calling > span { width:52px; margin-bottom:2px }
+  .calling strong { font-size:24px }
+  .call-person { gap:4px; padding:0 }
+  .call-person > span { width:42px }
+  .call-person strong { font-size:18px }
+}
+
+.family-dial { margin-top:24px; background:var(--room-panel); color:var(--room-text); border:1px solid #cc97604f; border-radius:24px; padding:clamp(16px,3vw,24px); display:grid; gap:14px; grid-template-columns:minmax(0,1fr) }
+.family-dial h2 { font:1.6rem var(--font-display) }
+.family-dial > div,.family-dial button,.family-dial label { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.family-dial > div:first-child,.family-dial .recent-dial { justify-content:space-between }
+.family-dial button,.family-dial label { cursor:pointer; border:1px solid #ce915966; border-radius:25px; padding:10px 16px; min-height:44px; overflow-wrap:anywhere }
+.family-dial button { background:#7a3f23; color:#fff8ed; font-weight:650; font-size:.9rem }
+.family-dial button:disabled { opacity:.55; cursor:not-allowed }
+.family-dial input { width:18px; height:18px; accent-color:#a85a2f }
+.recent-dial { border-top:1px solid #c28e6655; padding-top:12px }
+.recent-dial div { min-width:0; flex:1; overflow-wrap:anywhere }
+.recent-dial small { display:block; margin-top:5px; opacity:.85 }

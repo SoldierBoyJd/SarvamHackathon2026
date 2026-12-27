@@ -1,16 +1,18 @@
 import base64
 import hashlib
+import json
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import AfterValidator, Field
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from .auth import Auth, Rename
 from .core import DB, Input, Label, check, now
 from .families import PageLimit, PageOffset, permit
-from .models import Audit, Device, Package, Session
+from .models import Audit, Device, FamilyKeyBox, Member, Package, Session
 
 router = APIRouter()
 
@@ -160,3 +162,180 @@ async def claim(fid: UUID, did: UUID, s: Auth, db: DB) -> KeyPackage:
     check(pkg, 404, "empty")
     pkg.consumed = True
     return KeyPackage(protocol="mls10", data=pkg.data)
+
+
+def validate_public_jwk(value: str) -> str:
+    try:
+        parsed = json.loads(value)
+    except ValueError as exc:
+        raise ValueError("invalid jwk") from exc
+    if (
+        not isinstance(parsed, dict)
+        or parsed.get("kty") != "EC"
+        or parsed.get("crv") != "P-256"
+        or not isinstance(parsed.get("x"), str)
+        or not isinstance(parsed.get("y"), str)
+        or "d" in parsed
+        or set(parsed.keys()) - {"kty", "crv", "x", "y", "ext", "key_ops"}
+    ):
+        raise ValueError("only public P-256 JWK allowed")
+    return json.dumps(
+        {"kty": "EC", "crv": "P-256", "x": parsed["x"], "y": parsed["y"]},
+        separators=(",", ":"),
+    )
+
+
+PublicJwk = Annotated[str, Field(min_length=32, max_length=512), AfterValidator(validate_public_jwk)]
+KeyId = Annotated[str, Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+class EncKeyUpload(Input):
+    enc_public_key: PublicJwk
+
+
+class KeyBoxUpload(Input):
+    device_id: UUID
+    key_id: KeyId
+    sender_pub_jwk: PublicJwk
+    wrapped_key: Annotated[str, Field(min_length=32, max_length=1024), AfterValidator(canonical)]
+
+
+class KeyBoxBatch(Input):
+    boxes: list[KeyBoxUpload] = Field(min_length=1, max_length=100)
+
+
+class DeviceEncPublic(Input):
+    id: UUID
+    user_id: UUID
+    enc_public_key: str
+
+
+class KeyBoxOut(Input):
+    key_id: str
+    sender_device_id: UUID
+    sender_pub_jwk: str
+    wrapped_key: str
+
+
+class ExistingKeyPair(Input):
+    device_id: UUID
+    key_id: str
+
+
+class KeyExchangeState(Input):
+    devices: list[DeviceEncPublic]
+    boxes: list[KeyBoxOut]
+    existing: list[ExistingKeyPair]
+
+
+@router.post("/devices/{did}/encryption-key")
+async def publish_enc_key(did: UUID, body: EncKeyUpload, s: Auth, db: DB) -> bool:
+    check(bound(s) == did)
+    device = await db.get(Device, did)
+    check(device and not device.revoked_at, 404, "not_found")
+    changed = device.enc_public_key != body.enc_public_key
+    device.enc_public_key = body.enc_public_key
+    if changed:
+        fids = (
+            await db.scalars(select(Member.family_id).where(Member.user_id == s.user_id))
+        ).all()
+        if fids:
+            peers_ids = set(
+                (
+                    await db.scalars(select(Member.user_id).where(Member.family_id.in_(fids)))
+                ).all()
+            )
+            peers_ids.discard(s.user_id)
+            if peers_ids:
+                db.info.setdefault("key_updates", set()).update(peers_ids)
+    return True
+
+
+@router.get("/families/{fid}/key-exchange")
+async def key_exchange(fid: UUID, s: Auth, db: DB) -> KeyExchangeState:
+    did = bound(s)
+    await permit(db, fid, s.user_id)
+    dev_rows = (
+        await db.execute(
+            select(Device.id, Device.user_id, Device.enc_public_key)
+            .join(Member, Member.user_id == Device.user_id)
+            .where(
+                Member.family_id == fid,
+                Device.revoked_at.is_(None),
+                Device.enc_public_key.is_not(None),
+            )
+        )
+    ).all()
+    box_rows = (
+        await db.scalars(
+            select(FamilyKeyBox).where(
+                FamilyKeyBox.family_id == fid, FamilyKeyBox.device_id == did
+            )
+        )
+    ).all()
+    existing_rows = (
+        await db.execute(
+            select(FamilyKeyBox.device_id, FamilyKeyBox.key_id).where(
+                FamilyKeyBox.family_id == fid
+            )
+        )
+    ).all()
+    return KeyExchangeState(
+        devices=[
+            DeviceEncPublic(id=r.id, user_id=r.user_id, enc_public_key=r.enc_public_key)
+            for r in dev_rows
+        ],
+        boxes=[
+            KeyBoxOut(
+                key_id=b.key_id,
+                sender_device_id=b.sender_device_id,
+                sender_pub_jwk=b.sender_pub_jwk,
+                wrapped_key=b.wrapped_key,
+            )
+            for b in box_rows
+        ],
+        existing=[ExistingKeyPair(device_id=d, key_id=k) for d, k in existing_rows],
+    )
+
+
+@router.post("/families/{fid}/key-boxes")
+async def upload_key_boxes(fid: UUID, body: KeyBoxBatch, s: Auth, db: DB) -> int:
+    sender_did = bound(s)
+    await permit(db, fid, s.user_id)
+    target_ids = {box.device_id for box in body.boxes}
+    allowed_devices = dict(
+        (
+            await db.execute(
+                select(Device.id, Device.user_id)
+                .join(Member, Member.user_id == Device.user_id)
+                .where(
+                    Member.family_id == fid,
+                    Device.id.in_(target_ids),
+                    Device.revoked_at.is_(None),
+                )
+            )
+        ).all()
+    )
+    check(len(allowed_devices) == len(target_ids), 403, "invalid_device")
+    inserted = 0
+    notify_users: set[UUID] = set()
+    for box in body.boxes:
+        stmt = (
+            insert(FamilyKeyBox)
+            .values(
+                family_id=fid,
+                device_id=box.device_id,
+                sender_device_id=sender_did,
+                key_id=box.key_id,
+                sender_pub_jwk=box.sender_pub_jwk,
+                wrapped_key=box.wrapped_key,
+            )
+            .on_conflict_do_nothing(index_elements=["family_id", "device_id", "key_id"])
+        )
+        res = await db.execute(stmt)
+        if res.rowcount:
+            inserted += res.rowcount
+            notify_users.add(allowed_devices[box.device_id])
+    if notify_users:
+        db.info.setdefault("key_updates", set()).update(notify_users)
+    return inserted

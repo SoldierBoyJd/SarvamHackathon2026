@@ -1,4 +1,4 @@
-import { e2eeAdapter } from '@/crypto/e2eeAdapter';
+import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
 import { EncryptedQueue, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
@@ -56,12 +56,14 @@ async function readResponses(section: Section, id: string) {
 
 export async function publishEntry(section: Section, kind: string, day: string, value: object) {
   const ctx = await ensureLiveContext();
+  await syncFamilyKeys().catch(() => false);
   const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(value));
   return apnaaApi.createEntry(ctx.familyId, section, { kind, day, protocol: 'mls10', ciphertext });
 }
 
 export async function respond(section: Section, id: string, value: object) {
   const ctx = await ensureLiveContext();
+  await syncFamilyKeys().catch(() => false);
   const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ ...value, name: ctx.userName }));
   return apnaaApi.respond(section, id, ciphertext);
 }
@@ -133,7 +135,12 @@ export const familyService = {
       return Array.from(byId.values());
     }
     const ctx = await ensureLiveContext();
-    const page = await apnaaApi.getMessages(conversationId, 0, 50);
+    await syncFamilyKeys().catch(() => false);
+    const [page, members] = await Promise.all([
+      apnaaApi.getMessages(conversationId, 0, 50),
+      apnaaApi.members(ctx.familyId).catch(() => []),
+    ]);
+    const names = new Map(members.map(m => [m.id, m.name]));
     let batch = page;
     while (batch.items.length === 50) {
       const next = await apnaaApi.getMessages(conversationId, batch.cursor, 50);
@@ -141,21 +148,28 @@ export const familyService = {
       page.items.push(...next.items);
       batch = next;
     }
-    return Promise.all(
-      page.items.map(async (item) => {
+    let needsResync = false;
+    const decode = async (items: typeof page.items) => Promise.all(
+      items.map(async (item) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(item.ciphertext);
-        let text = plain === item.ciphertext ? 'Unavailable on this device' : plain;
+        const locked = plain === item.ciphertext;
+        if (locked) needsResync = true;
+        let text = locked ? 'Waiting for encryption key from sender’s device' : plain;
         let attachments: ChatMessage['attachments'];
         let replyTo: ChatMessage['replyTo'];
-        let senderName = item.sender_id === ctx.userId ? ctx.userName || 'You' : 'Family Member';
-        try {
-          const parsed = JSON.parse(plain) as Partial<ChatMessage>;
-          if (Array.isArray(parsed.attachments)) attachments = parsed.attachments.filter(att =>
-            typeof att?.url === 'string' && /^data:(image\/jpeg|audio\/(webm|mp4|ogg));base64,/.test(att.url));
-          if (typeof parsed.replyTo?.excerpt === 'string' && typeof parsed.replyTo.senderName === 'string') replyTo = parsed.replyTo;
-          if (typeof parsed.text === 'string') text = parsed.text;
-          if (typeof parsed.senderName === 'string') senderName = parsed.senderName;
-        } catch { /* plain text payload */ }
+        let senderName =
+          names.get(item.sender_id) ||
+          (item.sender_id === ctx.userId ? ctx.userName || 'You' : 'Family Member');
+        if (!locked) {
+          try {
+            const parsed = JSON.parse(plain) as Partial<ChatMessage>;
+            if (Array.isArray(parsed.attachments)) attachments = parsed.attachments.filter(att =>
+              typeof att?.url === 'string' && /^data:(image\/jpeg|audio\/(webm|mp4|ogg));base64,/.test(att.url));
+            if (typeof parsed.replyTo?.excerpt === 'string' && typeof parsed.replyTo.senderName === 'string') replyTo = parsed.replyTo;
+            if (typeof parsed.text === 'string') text = parsed.text;
+            if (typeof parsed.senderName === 'string') senderName = parsed.senderName;
+          } catch { /* plain text payload */ }
+        }
         return {
           id: item.id, operationId: item.operation_id, attachments, replyTo,
           conversationId: item.conversation_id,
@@ -163,16 +177,23 @@ export const familyService = {
           senderName,
           text,
           createdAt: new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          deliveryState: 'delivered',
+          deliveryState: 'delivered' as const,
           encrypted: true,
           reactions: [],
         };
       }),
     );
+    const decoded = await decode(page.items);
+    if (needsResync) {
+      const learned = await syncFamilyKeys(true).catch(() => false);
+      if (learned) return decode(page.items);
+    }
+    return decoded;
   },
 
   async sendLiveMessage(message: ChatMessage, offline = false): Promise<ChatMessage> {
     const ctx = await ensureLiveContext();
+    if (!offline) await syncFamilyKeys().catch(() => false);
     const { text, senderName, attachments, replyTo } = message;
     const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ text, senderName, attachments, replyTo }));
     if (ciphertext.length > 90000) throw new Error('Message too large');
@@ -208,6 +229,7 @@ export const familyService = {
       return Array.from(byId.values());
     }
     const ctx = await ensureLiveContext();
+    await syncFamilyKeys().catch(() => false);
     const entries = await apnaaApi.entries(ctx.familyId, 'memories').catch(error => {
       if (!(error instanceof TypeError)) throw error;
       const prefix = offlineKey(ctx.userId, ctx.familyId, '');
@@ -270,6 +292,7 @@ export const familyService = {
   async getActivities(): Promise<FamilyActivity[]> {
     if (!isLiveSession()) return MOCK_ACTIVITIES;
     const ctx = await ensureLiveContext();
+    await syncFamilyKeys().catch(() => false);
     const entries = await apnaaApi.entries(ctx.familyId, 'activities');
     return Promise.all(
       entries.map(async (e) => {
@@ -303,6 +326,7 @@ export const familyService = {
   async getTogetherEvents(): Promise<TogetherEvent[]> {
     if (!isLiveSession()) return MOCK_TOGETHER_EVENTS;
     const ctx = await ensureLiveContext();
+    await syncFamilyKeys().catch(() => false);
     const entries = await apnaaApi.entries(ctx.familyId, 'events');
     return Promise.all(
       entries.map(async (e) => {

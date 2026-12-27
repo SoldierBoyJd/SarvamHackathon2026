@@ -1,8 +1,10 @@
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from app import auth, cache, rate, security
+from app import auth, cache, calls, devices, rate, security
 from app.compression import BrotliMiddleware
+from app.core import cfg
 
 
 def test_argon2id_hashing():
@@ -47,3 +49,27 @@ async def test_cache_and_rate_limit_fallback():
 
 def test_secure_cookie_defaults():
     assert auth.cookie == "__Host-apnaa"
+
+
+def test_validate_public_jwk_rejects_private_key():
+    valid = '{"kty":"EC","crv":"P-256","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","y":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}'
+    normalized = devices.validate_public_jwk(valid)
+    assert '"d"' not in normalized
+    assert '"kty":"EC"' in normalized
+    with pytest.raises(ValueError):
+        devices.validate_public_jwk(
+            '{"kty":"EC","crv":"P-256","x":"AAA","y":"BBB","d":"SECRET"}'
+        )
+
+
+def test_ice_servers_defaults_and_static_turn(monkeypatch):
+    servers = calls.ice_servers()
+    assert servers and any("cloudflare" in u for u in servers[0]["urls"])
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(cfg, "turn_urls", ["turn:relay.example.com:3478"])
+    monkeypatch.setattr(cfg, "turn_secret", SecretStr(""))
+    monkeypatch.setattr(cfg, "turn_username", "apnaa")
+    monkeypatch.setattr(cfg, "turn_credential", SecretStr("pass"))
+    turn_servers = calls.ice_servers()
+    assert any(s.get("username") == "apnaa" for s in turn_servers)

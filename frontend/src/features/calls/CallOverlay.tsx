@@ -1,269 +1,245 @@
-import React from 'react';
-import {
-  Mic,
-  MicOff,
-  Video,
-  VideoOff,
-  PhoneOff,
-  Phone,
-  Minimize2,
-  Maximize2,
-  Wifi,
-  ShieldCheck,
-} from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Camera, Expand, Maximize2, Mic, MicOff, Minimize2, MonitorUp, Phone, PhoneOff,
+  ScreenShareOff, Settings2, SwitchCamera, Video, VideoOff, Volume2, WifiOff, X } from 'lucide-react';
 import { useCallStore } from './callStore';
+import type { Remote } from './CallTransport';
+import './calls.css';
 
-export const CallOverlay: React.FC = () => {
-  const {
-    session, local, remote,
-    isMinimized,
-    acceptIncomingCall,
-    endCall,
-    toggleMute,
-    toggleCamera,
-    toggleMinimize,
-  } = useCallStore();
+function clock(seconds:number) {
+  return [Math.floor(seconds / 60),seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
+}
+function initials(name:string) {
+  return name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join('').toUpperCase();
+}
 
-  const [elapsedSeconds, setElapsedSeconds] = React.useState(0);
+function useRing(status?:string) {
+  useEffect(() => {
+    if ((status !== 'incoming' && status !== 'outgoing') || !window.AudioContext) return;
+    const context = new AudioContext();
+    const ring = () => {
+      if (context.state !== 'running') return;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      const start = context.currentTime;
+      oscillator.frequency.value = status === 'incoming' ? 680 : 440;
+      gain.gain.setValueAtTime(0,start);
+      gain.gain.linearRampToValueAtTime(.048,start + .04);
+      gain.gain.exponentialRampToValueAtTime(.0001,start + .95);
+      oscillator.connect(gain).connect(context.destination);
+      oscillator.start(start); oscillator.stop(start + 1);
+    };
+    void context.resume().then(ring).catch(() => undefined);
+    const timer = window.setInterval(ring,3000);
+    return () => { clearInterval(timer); void context.close(); };
+  },[status]);
+}
 
-  React.useEffect(() => {
-    if (!session || session.status !== 'active' || !session.startedAt) {
-      setElapsedSeconds(0);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - (session.startedAt ?? Date.now())) / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [session?.status, session?.startedAt]);
+function Picture({stream,mirror=false}:{stream:MediaStream;mirror?:boolean}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = ref.current!;
+    video.srcObject = stream;
+    const play = () => { void video.play().catch(() => undefined); };
+    play();
+    stream.addEventListener('addtrack', play);
+    stream.getVideoTracks().forEach(t => { t.addEventListener('unmute', play); });
+    return () => {
+      stream.removeEventListener('addtrack', play);
+      stream.getVideoTracks().forEach(t => { t.removeEventListener('unmute', play); });
+      video.srcObject = null;
+    };
+  },[stream]);
+  return <video ref={ref} muted playsInline autoPlay className={mirror?'mirror':''}/>;
+}
 
-  const player = React.useRef<HTMLVideoElement>(null);
-  const preview = React.useRef<HTMLVideoElement>(null);
-  React.useEffect(() => {
-    if (player.current) player.current.srcObject = remote;
-    if (preview.current) preview.current.srcObject = local;
-  }, [local, remote, isMinimized]);
+// Keep audio attached through resizing, pinning and camera changes. Some browsers
+// require a fresh gesture to play sound after a delayed answer.
+function Sound({stream,name,sink}:{stream:MediaStream;name:string;sink:string}) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [blocked,setBlocked] = useState(false);
+  const [outputError,setOutputError] = useState(false);
+  const changedSink = useRef(false);
+  useEffect(() => {
+    const audio = ref.current!;
+    audio.srcObject = stream;
+    const play = () => { void audio.play().then(() => setBlocked(false)).catch(() => {
+      if (audio.srcObject === stream && stream.getAudioTracks().length) setBlocked(true);
+    }); };
+    stream.addEventListener('addtrack',play);
+    stream.getAudioTracks().forEach(t => { t.addEventListener('unmute', play); });
+    if (stream.getAudioTracks().length) play();
+    return () => {
+      stream.removeEventListener('addtrack',play);
+      stream.getAudioTracks().forEach(t => { t.removeEventListener('unmute', play); });
+      audio.srcObject = null;
+    };
+  },[stream]);
+  useEffect(() => {
+    if (!sink && !changedSink.current) return;
+    changedSink.current = true;
+    const audio = ref.current!;
+    if (audio.setSinkId) void audio.setSinkId(sink).then(() => setOutputError(false)).catch(() => setOutputError(true));
+  },[sink]);
+  return <><audio ref={ref} autoPlay playsInline hidden onPlaying={() => setBlocked(false)}/>
+    {blocked && <button className="call-unlock" onClick={() => void ref.current?.play().catch(() => setBlocked(true))}><Volume2/> Hear {name}</button>}
+    {outputError && <small>Couldn’t switch speaker. Check your audio output.</small>}</>;
+}
+
+function Tile({name,peer,status,pin,pinned}:{name:string;peer?:Remote;status:string;pin:()=>void;pinned:boolean}) {
+  const show = Boolean(peer?.connected && peer.video && peer.stream.getVideoTracks().length > 0);
+  return <button className={'call-tile' + (peer?.sharing ? ' presenting':'') + (pinned?' pinned':'')}
+    onClick={pin} aria-label={(pinned?'Unpin ':'Enlarge ') + name}>
+    {show && peer ? <Picture stream={peer.stream}/> :
+      <div className="call-person"><span>{initials(name)}</span><strong>{name}</strong>
+        <small>{peer?.connected ? peer.muted?'Muted':'Voice only':status}</small></div>}
+    <span className="call-badge">{peer?.muted && <MicOff size={14}/>}
+      {peer?.weak && <WifiOff size={14}/>} {peer?.sharing ? name + ' is presenting' : name}</span>
+    <Expand className="call-pin" size={18}/>
+  </button>;
+}
+
+function Action({name,icon,click,tone='',disabled=false}:{name:string;icon:ReactNode;click:()=>void;tone?:string;disabled?:boolean}) {
+  return <button className={'call-action ' + tone} aria-label={name} onClick={click} disabled={disabled}>
+    <span>{icon}</span><small>{name}</small>
+  </button>;
+}
+
+export function CallOverlay() {
+  const call = useCallStore();
+  const {session,isMinimized:mini,local,peers} = call;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [elapsed,tick] = useState(0);
+  const [pinned,pin] = useState('');
+  const [settings,configure] = useState(false);
+  const [devices,list] = useState<MediaDeviceInfo[]>([]);
+  const [sink,output] = useState('');
+  const status = session?.status;
+  const started = session?.startedAt;
+  const open = !!session;
+  useRing(status);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const modal = dialog.current!;
+    if (mini) modal.show(); else modal.showModal();
+    return () => modal.close();
+  },[open,mini]);
+  useEffect(() => {
+    if (!open) { pin(''); configure(false); output(''); list([]); }
+    if (!started) { tick(0); return; }
+    const update = () => tick(Math.floor((Date.now() - started)/1000));
+    update();
+    const interval = window.setInterval(update,1000);
+    return () => clearInterval(interval);
+  },[started,open]);
+  useEffect(() => {
+    if (!local || !navigator.mediaDevices?.enumerateDevices) return;
+    let disposed = false;
+    const load = () => void navigator.mediaDevices.enumerateDevices().then(d => {
+      if (!disposed) list(d.filter(item => item.deviceId));
+    }).catch(() => undefined);
+    load();
+    navigator.mediaDevices.addEventListener('devicechange',load);
+    return () => { disposed = true; navigator.mediaDevices.removeEventListener('devicechange',load); };
+  },[local]);
   if (!session) return null;
-
-  const selfParticipant = session.participants.find((p) => p.memberId === 'member-aarav') ?? session.participants[0];
-  const isMuted = selfParticipant?.isMuted ?? false;
-  const isVideoOn = selfParticipant?.isVideoOn ?? session.mode === 'video';
-
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  const incoming = status === 'incoming';
+  const media = !!local || session.demo;
+  const video = local?.getVideoTracks()[0];
+  const active = status === 'active';
+  const label = {
+    preparing:'Checking devices…',incoming:'Incoming ' + session.mode + ' call',
+    outgoing:'Ringing…',connecting:'Connecting…',reconnecting:'Reconnecting…',active:clock(elapsed),
+  }[session.status];
+  const people = session.people.filter(p => p.state === 'joined' || p.state === 'incoming');
+  const focus = people.some(p => p.id === pinned) ? pinned : '';
+  const display = focus ? people.filter(p => p.id === focus) : people;
+  const cameras = devices.filter(d => d.kind === 'videoinput');
+  const flip = () => {
+    const index = cameras.findIndex(d => d.deviceId === video?.getSettings().deviceId);
+    call.switchDevice('video',cameras.length > 1 ? cameras[(index + 1) % cameras.length].deviceId : undefined);
   };
-
-  if (isMinimized) {
-    return (
-      <div className="call-mini fixed bottom-20 left-4 z-50 flex items-center gap-3 rounded-full border border-[var(--room-accent)]/35 bg-[var(--room-panel)]/90 px-4 py-2 text-[var(--room-text)] shadow-[0_14px_38px_rgba(0,0,0,0.5)] backdrop-blur-md md:bottom-6 md:left-6">
-        {remote && <video ref={player} autoPlay playsInline className="hidden" />}
-        <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#7EC9A6]" />
-        <div className="text-sm">
-          <span className="font-display font-medium">{session.title}</span>
-          <span className="ml-2 font-mono-meta text-xs text-[var(--room-accent)]">
-            {session.status === 'active' ? formatTimer(elapsedSeconds) : session.status}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={toggleMinimize}
-          aria-label="Expand call"
-          className="cursor-pointer rounded-full p-2 text-[var(--room-muted)] transition hover:bg-white/10 hover:text-white"
-        >
-          <Maximize2 className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={endCall}
-          aria-label="End call"
-          className="cursor-pointer rounded-full bg-[#B33939] p-2 text-white transition hover:opacity-90"
-        >
-          <PhoneOff className="h-4 w-4" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Family call with ${session.title}`}
-      className="call-screen fixed inset-0 z-50 flex flex-col justify-between bg-[radial-gradient(circle_at_50%_40%,rgba(109,57,27,0.48)_0%,rgba(32,15,7,0.92)_100%)] p-5 text-[#F5F1EA] backdrop-blur-[6px] sm:p-8"
-    >
-      {/* Top bar with timer & floating self PIP */}
-      <div className="flex items-start justify-between">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-[#A9D1BE]">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Private family call
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs text-[#E3DCD3]">
-            <Wifi className="h-3.5 w-3.5 text-[#A9D1BE]" />
-            {session.status === 'active' ? formatTimer(elapsedSeconds) : 'Connecting'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {session.status === 'active' && (
-            <div className="hidden h-24 w-32 flex-col items-center justify-center rounded-[var(--radius-md)] border border-white/25 bg-[#2A231F] shadow-xl sm:flex">
-              <span className="font-display text-sm font-medium text-[#F5F1EA]">You</span>
-              <span className="text-[11px] text-[#B5ACA2]">
-                {isVideoOn ? 'Camera on' : 'Audio only'}
-              </span>
-            </div>
-          )}
-          {session.status === 'active' && (
-            <button
-              type="button"
-              onClick={toggleMinimize}
-              aria-label="Minimize call"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
-            >
-              <Minimize2 className="h-5 w-5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Center stage */}
-      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center py-6">
-        <p className="text-sm tracking-wide text-[#C4BCB2] uppercase">
-          {session.status === 'incoming' && 'Incoming family call'}
-          {session.status === 'outgoing' && 'Calling…'}
-          {session.status === 'active' &&
-            `${session.mode === 'video' ? 'Video' : 'Voice'} · ${formatTimer(elapsedSeconds)}`}
-        </p>
-        <h2 className="font-display mt-2 text-center text-3xl font-medium sm:text-4xl">
-          {session.title}
-        </h2>
-
-        {/* Hearth-lit Participant Seating */}
-        {remote && <video ref={player} autoPlay playsInline controls
-          className={session.mode === 'video' ? 'mt-4 max-h-[50dvh] max-w-full rounded-2xl' : 'h-14 w-60'} />}
-        {local && session.mode === 'video' && <video ref={preview} muted autoPlay playsInline
-          className="absolute right-5 top-24 w-28 rounded-xl" />}
-        {!remote &&         <div
-          className={`mt-8 grid w-full gap-4 sm:gap-5 ${
-            session.participants.length <= 2
-              ? 'max-w-2xl grid-cols-1 sm:grid-cols-2'
-              : session.participants.length === 4
-                ? 'max-w-3xl grid-cols-2'
-                : 'grid-cols-2 sm:grid-cols-3'
-          }`}
-        >
-          {session.participants.map((participant) => {
-            const speaking = participant.isSpeaking && session.status === 'active';
-            return (
-              <div
-                key={participant.memberId}
-                className={`relative flex aspect-[4/3] flex-col items-center justify-center overflow-hidden rounded-[24px] border backdrop-blur-md transition-all duration-300 ${
-                  speaking
-                    ? 'border-[var(--room-accent)]/70 bg-gradient-to-b from-[#3A271D]/85 to-[#1E1511]/90 shadow-[0_0_40px_rgba(248,176,116,0.22)]'
-                    : 'border-white/12 bg-[#1E1612]/75 hover:border-white/25'
-                }`}
-              >
-                {/* Warm hearth halo behind speaker */}
-                {speaking && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute h-32 w-32 rounded-full bg-[var(--room-accent)]/20 blur-2xl"
-                  />
-                )}
-                <div
-                  className={`relative flex h-20 w-20 items-center justify-center rounded-full font-display text-2xl font-medium text-[var(--room-text)] transition-all ${
-                    speaking
-                      ? 'bg-gradient-to-br from-[var(--room-accent)]/40 to-[var(--accent-terracotta)]/40 ring-2 ring-[var(--room-accent)] shadow-[0_0_24px_rgba(243,182,112,0.4)]'
-                      : 'bg-white/10 ring-1 ring-white/20'
-                  }`}
-                >
-                  {participant.initials}
-                </div>
-                <div className="relative mt-3 text-center">
-                  <p className="font-display text-lg font-medium text-[var(--room-text)]">
-                    {participant.name}
-                  </p>
-                  <p className="text-xs text-[var(--room-muted)]/75">{participant.relationshipLabel}</p>
-                </div>
-                <div className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-2.5 py-1 text-[11px] text-[var(--room-muted)]">
-                  {participant.isMuted ? (
-                    <MicOff className="h-3 w-3 text-[#E06C6C]" />
-                  ) : (
-                    <Mic className="h-3 w-3 text-[#9FD1B9]" />
-                  )}
-                  <span>{participant.isVideoOn ? 'Camera on' : 'Voice only'}</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>}
-      </div>
-
-      {/* Floating Glass Controls Dock */}
-      <div className="pb-safe flex items-center justify-center">
-        <div className="inline-flex items-center gap-3 rounded-full border border-white/15 bg-[var(--room-panel)]/85 px-4 py-2.5 shadow-[0_16px_44px_rgba(0,0,0,0.55)] backdrop-blur-xl">
-        {session.status === 'incoming' ? (
-          <>
-            <button
-              type="button"
-              onClick={endCall}
-              className="inline-flex min-h-14 items-center gap-2 rounded-full bg-[#B33939] px-7 text-base font-medium text-white transition hover:opacity-90"
-            >
-              <PhoneOff className="h-5 w-5" />
-              Decline
-            </button>
-            <button
-              type="button"
-              onClick={acceptIncomingCall}
-              className="inline-flex min-h-14 items-center gap-2 rounded-full bg-[#3B6654] px-7 text-base font-medium text-white transition hover:opacity-90"
-            >
-              <Phone className="h-5 w-5" />
-              Answer
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={toggleMute}
-              aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-              className={`inline-flex min-h-14 min-w-14 flex-col items-center justify-center gap-1 rounded-full px-5 text-xs font-medium transition ${
-                isMuted ? 'bg-white text-[#1E1B18]' : 'bg-white/12 text-white hover:bg-white/20'
-              }`}
-            >
-              {isMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-              <span>{isMuted ? 'Unmute' : 'Mute'}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={session.mode !== 'video'}
-              onClick={toggleCamera}
-              aria-label={isVideoOn ? 'Turn camera off' : 'Turn camera on'}
-              className={`inline-flex min-h-14 min-w-14 flex-col items-center justify-center gap-1 rounded-full px-5 text-xs font-medium transition ${
-                !isVideoOn ? 'bg-white text-[#1E1B18]' : 'bg-white/12 text-white hover:bg-white/20'
-              }`}
-            >
-              {isVideoOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
-              <span>{isVideoOn ? 'Camera' : 'Audio'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={endCall}
-              aria-label="End call"
-              className="inline-flex min-h-14 items-center gap-2 rounded-full bg-[#B33939] px-7 text-sm font-medium text-white transition hover:opacity-90"
-            >
-              <PhoneOff className="h-5 w-5" />
-              Leave
-            </button>
-          </>
-        )}
-        </div>
-      </div>
+  const mute = <Action name={call.muted?'Unmute':'Mute'} icon={call.muted?<MicOff/>:<Mic/>}
+    click={call.toggleMute} tone={call.muted?'off':''}/>;
+  const hangup = <Action name={incoming?'Decline':'End call'} icon={<PhoneOff/>} click={call.endCall} tone="hangup"/>;
+  return createPortal(<dialog className={'call-room' + (mini?' compact':'')} ref={dialog}
+    aria-label={'Call with ' + session.title} onCancel={e => {
+      e.preventDefault();
+      if (settings) configure(false);
+      else if (focus) pin('');
+      else if (!incoming && !mini) call.toggleMinimize();
+    }}>
+    <div className="call-sound">
+      {Object.entries(peers).map(([id,peer]) => <Sound key={id} stream={peer.stream} sink={sink}
+        name={session.people.find(p => p.id === id)?.name || 'family'}/>)}
     </div>
-  );
-};
-
+    <header>
+      <div><strong>{session.title}</strong>
+        <small>{session.demo?'Demo · ':''}{session.mode === 'video' || call.video?'Video':'Voice'} · {label}</small>
+      </div>
+      {!incoming && <button className="call-round" aria-label={mini?'Expand call':'Minimize call'} onClick={() => {
+        configure(false); call.toggleMinimize();
+      }}>{mini?<Maximize2/>:<Minimize2/>}</button>}
+    </header>
+    {!mini && <>
+      <section className="call-stage">
+        {started || status === 'connecting' ?
+          <div className="call-grid" data-count={display.length}>
+            {display.map(p => <Tile name={p.name} key={p.id} peer={peers[p.id]} pinned={focus === p.id}
+              pin={() => pin(focus ? '' : p.id)} status={p.state === 'incoming'?'Ringing…':started?'Reconnecting…':'Connecting…'}/>)}
+            {!display.length && <div className="call-person"><span>{initials(session.title)}</span>
+              <strong>{session.title}</strong><small>{session.demo?'Demo call':'Waiting for family'}</small></div>}
+          </div> :
+          <div className="call-person calling">
+            <span>{initials(session.title)}</span><strong>{session.title}</strong><small role="status">{label}</small>
+            {people.length > 1 && <small>{people.map(p => p.name).join(', ')}</small>}
+          </div>}
+        {local && video && <div className={'call-preview' + (call.sharing?' presenting':'')}>
+          <Picture stream={local} mirror={!call.sharing && video.getSettings().facingMode !== 'environment'}/>
+          <small>{call.sharing?'Your screen':'You'} {call.muted?'· Muted':''}</small>
+        </div>}
+        {settings && <aside className="call-devices">
+          <div><strong>Call devices</strong><button className="call-round" aria-label="Close devices" onClick={() => configure(false)}><X/></button></div>
+          {(['audioinput','videoinput','audiooutput'] as const).map(kind => {
+            const names = {audioinput:'Microphone',videoinput:'Camera',audiooutput:'Speaker'};
+            const items = devices.filter(d => d.kind === kind);
+            if (kind === 'audiooutput' && !HTMLMediaElement.prototype.setSinkId) return null;
+            const selected = kind === 'audiooutput' ? sink :
+              (kind === 'videoinput' ? video : local?.getAudioTracks()[0])?.getSettings().deviceId ?? '';
+            return <label key={kind}>{names[kind]}<select value={selected} disabled={!items.length || call.switching || (kind==='videoinput' && call.sharing)}
+              onChange={event => {
+                const value = event.target.value;
+                if (kind === 'audiooutput') output(value);
+                else if (value) call.switchDevice(kind === 'videoinput'?'video':'audio',value);
+              }}>
+              <option value="" disabled={kind!=='audiooutput'}>{kind === 'audiooutput'?'System default':'Choose device'}</option>
+              {items.map((d,i) => <option key={d.deviceId} value={d.deviceId}>{d.label || names[kind] + ' ' + (i+1)}</option>)}
+            </select></label>;
+          })}
+          <small>If the speaker selector is unavailable, use your device’s audio controls.</small>
+        </aside>}
+      </section>
+      {call.notice && <p className="call-notice" role="status">{call.notice}</p>}
+      {Object.values(peers).some(p => p.weak) && <p className="call-notice">Weak connection · Try turning off video</p>}
+    </>}
+    <footer>
+      {incoming ? <>{hangup}
+        {session.mode === 'video' && <Action name="Audio only" icon={<Mic/>} click={() => call.acceptIncomingCall(true)}/>}
+        <Action name="Answer" icon={session.mode === 'video'?<Video/>:<Phone/>} click={() => call.acceptIncomingCall()} tone="answer"/>
+      </> : <>
+        {media && mute}
+        {!mini && media && <>
+          {!call.sharing && <Action name={call.video?'Camera off':'Camera on'} disabled={call.switching}
+            click={call.toggleCamera} icon={call.video?<Video/>:<VideoOff/>} tone={!call.video?'off':''}/>}
+          {video && !call.sharing && (cameras.length > 1 || !!video.getSettings().facingMode) &&
+            <Action name="Flip" click={flip} icon={<SwitchCamera/>} disabled={call.switching}/>}
+          {!session.demo && typeof navigator.mediaDevices?.getDisplayMedia === 'function' && (active || call.sharing) &&
+            <Action name={call.sharing?'Stop share':'Share'} click={call.shareScreen} disabled={call.switching}
+              icon={call.sharing?<ScreenShareOff/>:<MonitorUp/>} tone={call.sharing?'off':''}/>}
+          {local && <Action name="Devices" click={() => configure(!settings)} icon={devices.length?<Settings2/>:<Camera/>}/>}
+        </>}
+        {hangup}
+      </>}
+    </footer>
+  </dialog>,document.body);
+}

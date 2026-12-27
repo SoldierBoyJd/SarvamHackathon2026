@@ -3,6 +3,7 @@ import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Clock, Phone, ShieldCheck, Users, Video } from 'lucide-react';
+import { apnaaApi } from '@/services/apnaaApi';
 import { familyService } from '@/services/familyService';
 import { Avatar } from '@/components/media/Avatar';
 import { ListRowsSkeleton } from '@/components/feedback/Skeleton';
@@ -39,7 +40,9 @@ const FAMILY_ROOMS = [
 ];
 
 export const CallsPage: React.FC = () => {
-  const { startOutgoingCall } = useCallStore();
+  const startOutgoingCall = useCallStore(state => state.startOutgoingCall);
+  const [group,setGroup] = React.useState(false);
+  const [selected,choose] = React.useState<string[]>([]);
   const { data: members = [], isLoading: loadingMembers } = useQuery({
     queryKey: ['members'],
     queryFn: familyService.getMembers,
@@ -47,18 +50,43 @@ export const CallsPage: React.FC = () => {
 
   const home = useFamilyHome();
   const selfId = home?.user.id ?? 'member-aarav';
+  const history = useQuery({
+    queryKey:['call-history',home?.active.id], queryFn:() => apnaaApi.callHistory(home!.active.id),
+    enabled:!!home, refetchInterval:60000,
+  });
+  function groupCall(mode:'voice'|'video') {
+    startOutgoingCall(mode,'Family call',[selfId,...selected]);
+    setGroup(false);
+  }
   const callableMembers = members.filter((m) => m.id !== selfId);
 
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Voice & video" title={<><em>Family</em> Calls</>}
-        description="Start a quiet voice call or gather everyone around the Kitchen Table.">
+        description="Call someone directly or gather up to six people for a family conversation.">
         <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#9FD1B9]/30 bg-[#3B6654]/25 px-3 py-1.5 text-xs font-medium text-[#A9D1BE]">
           <ShieldCheck className="h-3.5 w-3.5" />
-          {home ? 'Direct family calls' : 'Demo calls'}
+          {home ? 'Voice & video calls' : 'Demo calls'}
         </span>
       </RoomIntro>
 
+      {home && callableMembers.length > 1 && <section data-room-action="group" tabIndex={-1} className="family-dial">
+        <div><h2>Gather the family</h2>
+          <button onClick={() => setGroup(!group)} aria-expanded={group}><Users size={18}/>{group?'Cancel':'Group call'}</button>
+        </div>
+        {group && <>
+          <p>Choose two to five people. Everyone in this group can see who’s invited.</p>
+          <div>{callableMembers.map(m => <label key={m.id}>
+            <input type="checkbox" checked={selected.includes(m.id)} disabled={selected.length === 5 && !selected.includes(m.id)}
+              onChange={e => choose(e.target.checked?[...selected,m.id]:selected.filter(id => id!==m.id))}/>
+            {m.name}
+          </label>)}</div>
+          <div>
+            <button disabled={selected.length < 2} onClick={() => groupCall('voice')}><Phone size={17}/> Group voice</button>
+            <button disabled={selected.length < 2} onClick={() => groupCall('video')}><Video size={17}/> Group video</button>
+          </div>
+        </>}
+      </section>}
       {/* Group Gathering Rooms */}
       {!home && <section data-room-action="group" tabIndex={-1} aria-label="Family gathering rooms" className="mt-7 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {FAMILY_ROOMS.map((room) => (
@@ -108,7 +136,7 @@ export const CallsPage: React.FC = () => {
           Call Someone Directly
         </h2>
         <p className="mt-0.5 text-xs text-[var(--room-muted)]/75">
-          Check their local time before ringing so you never wake anyone up.
+          {home ? 'Choose voice or video. You can change devices during the call.' : 'Preview a call with sample family members.'}
         </p>
 
         <div className="mt-4 divide-y divide-white/8">
@@ -132,7 +160,7 @@ export const CallsPage: React.FC = () => {
                   accentColor={member.accentColor}
                   size="md"
                   isOnline={member.isOnline}
-                  showStatus
+                  showStatus={!home}
                 />
                 <div>
                   <p className="font-display text-xl font-medium text-[var(--room-text)]">
@@ -140,11 +168,11 @@ export const CallsPage: React.FC = () => {
                   </p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--room-muted)]/75">
                     <span className="text-[var(--room-accent)]">{member.relationshipLabel}</span>
-                    <span>·</span>
+                    {!home && <><span>·</span>
                     <span className="inline-flex items-center gap-1">
                       <Clock className="h-3 w-3 text-[var(--room-accent)]" />
                       {member.city} · {getLocalCityTime(member.timezone)}
-                    </span>
+                    </span></>}
                   </div>
                 </div>
               </div>
@@ -155,7 +183,7 @@ export const CallsPage: React.FC = () => {
                   onClick={() =>
                     startOutgoingCall('voice', member.preferredName, [selfId, member.id])
                   }
-                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-[var(--room-text)] transition hover:bg-white/18"
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-[var(--room-text)] transition hover:bg-white/18"
                 >
                   <Phone className="h-3.5 w-3.5" />
                   Voice
@@ -165,7 +193,7 @@ export const CallsPage: React.FC = () => {
                   onClick={() =>
                     startOutgoingCall('video', member.preferredName, [selfId, member.id])
                   }
-                  className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-terracotta)] px-3.5 text-xs font-medium text-white transition hover:bg-[var(--accent-terracotta-hover)]"
+                  className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-terracotta)] px-3.5 text-xs font-medium text-white transition hover:bg-[var(--accent-terracotta-hover)]"
                 >
                   <Video className="h-3.5 w-3.5" />
                   Video
@@ -175,6 +203,25 @@ export const CallsPage: React.FC = () => {
           ))}
         </div>
       </section>
+      {home && !!history.data?.length && <section className="family-dial">
+        <h2>Recent calls</h2>
+        {history.data.map(item => {
+          const others = item.people.filter(p => p.id !== selfId);
+          const outgoing = item.caller === selfId;
+          const name = others.map(p => p.name).join(', ');
+          const label = item.state === 'missed' ? 'Missed' : item.state === 'rejected' ? 'Declined' : outgoing ? 'Outgoing' : 'Incoming';
+          const Icon = item.mode === 'voice'?Phone:Video;
+          return <div key={item.id} className="recent-dial">
+            <div><strong>{name}</strong>
+              <small>{label} · {new Date(item.created).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}</small>
+            </div>
+            {others.every(p => callableMembers.some(m => m.id===p.id)) &&
+              <button aria-label={'Call back ' + name} onClick={() => startOutgoingCall(item.mode,name,item.people.map(p => p.id))}>
+                <Icon size={18}/>
+              </button>}
+          </div>;
+        })}
+      </section>}
     </div>
   );
 };

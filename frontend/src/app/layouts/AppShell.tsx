@@ -126,7 +126,7 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
         <NavLink className="glass-link" to="/family">Our family <CornerDownRight size={17} /></NavLink>
       </header>
       <RoomInteractions room={destination}>
-      <ParticleScene destination={destination} paused={showWorld}>
+      <ParticleScene destination={destination} paused={showWorld || !!session}>
         <main className="shell-main" inert={showWorld || leaving} aria-hidden={showWorld}
           data-transition={leaving ? 'leaving' : 'entering'}>
           <div className={home ? 'home-content' : 'room-transition'} key={pathname}><Outlet /></div>

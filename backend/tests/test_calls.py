@@ -92,3 +92,66 @@ async def test_notification_rechecks_session(group):
         await a.post("calls/" + call.json()["id"] + "/end")
         assert (await receive())["type"] == "websocket.close"
     assert UUID(b.uid) not in queues
+
+
+async def test_group_calls_busy_history_and_late_join(group):
+    a,b,c,fid = group
+    invitation = (await a.post(f"families/{fid}/invitations",json={"recipient":c.uid})).json()
+    assert (await c.post(f"invitations/{invitation['id']}/accept")).is_success
+    for user in (a,b,c):
+        await register(user)
+    chat = await a.post("conversations",json={
+        "kind":"group","participant_ids":[a.uid,b.uid,c.uid],"family_id":fid,
+    })
+    body={"mode":"video","conversation_id":chat.json()["id"]}
+    r = await a.post("calls",json=body)
+    assert r.is_success, r.text
+    cid = r.json()["id"]
+    path="calls/"+cid
+    assert (await a.get("calls/live")).json() is None
+    assert (await b.get("calls/live")).json()["caller"] == a.uid
+    assert (await c.post("calls",json=body)).json()["error"] == "busy"
+    assert (await b.post(path+"/accept")).is_success
+    assert (await c.get("calls/live")).json()["state"] == "incoming"
+    async with socket(path+"/signaling",c) as (_,recv):
+        assert (await recv())["type"] == "websocket.close"
+    assert (await c.post(path+"/accept")).is_success
+    async with (
+        socket(path+"/signaling",a) as (send,first),
+        socket(path+"/signaling",b) as (_,second),
+        socket(path+"/signaling",c) as (_,third),
+    ):
+        for recv in (first,second,third):
+            assert (await recv())["type"] == "websocket.accept"
+            frames=[json.loads((await recv())["text"]) for i in range(2)]
+            assert all(f["type"]=="ready" for f in frames)
+            assert frames[0]["peer"]!=frames[1]["peer"]
+        frame={"type":"media","data":"{}","target":c.uid}
+        await send.put({"type":"websocket.receive","text":json.dumps(frame)})
+        assert json.loads((await third())["text"]) == {"type":"media","data":"{}","peer":a.uid}
+        assert (await a.post(path+"/end")).json()["state"] == "active"
+        assert (await a.get(path)).status_code==409
+        assert (await b.get(path)).json()["state"]=="active"
+        assert (await c.post(path+"/end")).json()["state"]=="ended"
+    assert (await b.get(path)).status_code==409
+    assert (await b.get(f"calls/history?family_id={fid}")).json()[0]["id"] == cid
+    assert (await b.post("calls",json=body)).is_success
+
+
+async def test_crossed_calls_and_decline(group):
+    a,b,_,fid=group
+    for user in (a,b):
+        await register(user)
+    chat = await a.post("conversations",json={
+        "kind":"direct","participant_ids":[a.uid,b.uid],"family_id":fid,
+    })
+    body={"mode":"voice","conversation_id":chat.json()["id"]}
+    result=await asyncio.gather(a.post("calls",json=body),b.post("calls",json=body))
+    assert sorted(r.status_code for r in result)==[200,409]
+    guest=b if result[0].is_success else a
+    incoming=(await guest.get("calls/live")).json()
+    path="calls/"+incoming["id"]
+    assert (await guest.post(path+"/reject")).json()["state"]=="rejected"
+    assert (await guest.get("calls/live")).json() is None
+    assert (await guest.post(path+"/accept")).status_code==409
+    assert (await a.post("calls",json=body)).is_success

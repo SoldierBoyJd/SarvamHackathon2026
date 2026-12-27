@@ -1,3 +1,4 @@
+import { setActiveEncryptionFamily, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { JoinPanel, Discovery } from './Invitations';
 import { pendingInvite, rememberInvite } from './inviteLink';
 import { useCallStore } from '@/features/calls/callStore';
@@ -28,6 +29,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     async function flush() {
       if (!navigator.onLine) return;
       try {
+        await syncFamilyKeys().catch(() => false);
         if (await familyService.flushMessages() && !disposed) {
           useAppPreferences.getState().setPendingCount(0);
           useAppPreferences.getState().setNetworkSyncState('online');
@@ -47,6 +49,17 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     let ws: WebSocket | undefined;
     let timer: number;
     let delay = 1500;
+    function recover() {
+      if (!disposed && directory?.active && !useCallStore.getState().session)
+        void useCallStore.getState().handleCallEvent();
+    }
+    function leave() {
+      if (useCallStore.getState().session) useCallStore.getState().endCall();
+    }
+    const inbox = window.setInterval(recover, 15000);
+    window.addEventListener('online', recover);
+    window.addEventListener('focus', recover);
+    window.addEventListener('pagehide', leave);
     function retry() {
       if (disposed) return;
       timer = window.setTimeout(connect, delay);
@@ -54,12 +67,21 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     }
     async function connect() {
       try {
-        if (directory?.active) await ensureLiveContext();
+        if (directory?.active) {
+          await ensureLiveContext();
+          void syncFamilyKeys().then(learned => {
+            if (learned && !disposed) {
+              for (const key of ['messages', 'memories', 'activities', 'events']) {
+                void queries.invalidateQueries({ queryKey: [key] });
+              }
+            }
+          }).catch(() => undefined);
+        }
         if (disposed) return;
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
         ws.onclose = retry;
-        ws.onopen = () => { delay = 1500; };
+        ws.onopen = () => { delay = 1500; recover(); };
         ws.onmessage = event => {
           if (disposed) return;
           const msg = JSON.parse(event.data);
@@ -67,12 +89,23 @@ export function FamilyGate({ children }: { children: ReactNode }) {
             for (const key of ['requests','invitations','manage','members']) {
               void queries.invalidateQueries({ queryKey: [key] });
             }
+            if (directory?.active) void syncFamilyKeys().catch(() => undefined);
+          }
+          if (msg.type === 'keys' && directory?.active) {
+            void syncFamilyKeys(true).then(learned => {
+              if (learned && !disposed) {
+                for (const key of ['messages', 'memories', 'activities', 'events']) {
+                  void queries.invalidateQueries({ queryKey: [key] });
+                }
+              }
+            }).catch(() => undefined);
           }
           if (msg.type === 'sync') {
             void queries.invalidateQueries({ queryKey: ['messages'] });
             void queries.invalidateQueries({ queryKey: ['conversations'] });
           }
           if (msg.type === 'call' && msg.id) {
+            void queries.invalidateQueries({queryKey:['call-history']});
             void useCallStore.getState().handleCallEvent(msg.id, msg.state);
           }
         };
@@ -81,9 +114,13 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     void connect();
     return () => {
       disposed = true;
+      window.clearInterval(inbox);
+      window.removeEventListener('online', recover);
+      window.removeEventListener('focus', recover);
+      window.removeEventListener('pagehide', leave);
       window.clearTimeout(timer);
       ws?.close();
-      if (useCallStore.getState().session) useCallStore.getState().endCall();
+      useCallStore.getState().endCall();
     };
   }, [directory?.user.id, directory?.active, queries]);
 
@@ -103,6 +140,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         else localStorage.removeItem(key);
       } catch { /* The in-memory choice is sufficient for this tab. */ }
       selectFamily(user, active?.id ?? null);
+      setActiveEncryptionFamily(active?.id ?? null);
       queries.removeQueries({ predicate: q => q.queryKey[0] !== 'requests' });
       setDirectory({ user, families, active });
     }

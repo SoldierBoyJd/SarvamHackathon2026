@@ -1,312 +1,360 @@
-import { useToastStore } from '@/components/feedback/Toast';
 import { create } from 'zustand';
-import { directChat, apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
-import { MOCK_MEMBERS } from '@/services/mockData';
-import type { CallParticipant, CallSession } from '@/types/domain';
+import { useToastStore } from '@/components/feedback/Toast';
+import { ApiError, directChat, apnaaApi as api, ensureLiveContext, isLiveSession, type CallInfo } from '@/services/apnaaApi';
+import { CallTransport, type MediaFlags, type Remote } from './CallTransport';
 
-interface CallState {
-  session: CallSession | null;
-  isMinimized: boolean;
-  startOutgoingCall: (mode: 'voice' | 'video', title: string, memberIds: string[]) => void;
-  simulateIncomingCall: (mode: 'voice' | 'video') => void;
-  handleCallEvent: (callId: string, state: string) => Promise<void>;
-  remote: MediaStream | null;
+type Mode = 'voice' | 'video';
+type Session = {
+  id: string;
+  mode: Mode;
+  status: 'preparing'|'incoming'|'outgoing'|'connecting'|'active'|'reconnecting';
+  title: string;
+  people: CallInfo['people'];
+  startedAt?: number;
+  demo?: boolean;
+};
+interface CallState extends MediaFlags {
+  session: Session | null;
   local: MediaStream | null;
-  acceptIncomingCall: () => void;
+  peers: Record<string,Remote>;
+  isMinimized: boolean;
+  switching: boolean;
+  notice: string;
+  startOutgoingCall: (mode:Mode,title:string,memberIds:string[],conversation?:string) => void;
+  handleCallEvent: (id?:string,state?:string) => Promise<void>;
+  acceptIncomingCall: (audioOnly?:boolean) => void;
   endCall: () => void;
   toggleMute: () => void;
   toggleCamera: () => void;
+  switchDevice: (kind:'video'|'audio', deviceId?:string) => void;
+  shareScreen: () => void;
   toggleMinimize: () => void;
 }
 
-let activePc: RTCPeerConnection | null = null;
-let activeSocket: WebSocket | null = null;
-let localStream: MediaStream | null = null;
-let activeCallId: string | null = null;
+type Attempt = {
+  id?: string;
+  user?: string;
+  answering?: boolean;
+  transport?: CallTransport;
+  deadline?: number;
+  sync?: number;
+  lastSync?: number;
+  restoreCamera?: boolean;
+};
+let current: Attempt | undefined;
+let sequence = 0;
+const initial = {
+  session:null, local:null, peers:{}, isMinimized:false, switching:false,
+  muted:false, video:false, sharing:false, notice:'',
+};
+const read = () => useCallStore.getState();
+const update = (patch:Partial<CallState>) => useCallStore.setState(patch);
+const session = (patch:Partial<Session>) => {
+  const previous = read().session;
+  if (previous) update({session:{...previous,...patch}});
+};
+const warn = (message:string) => useToastStore.getState().pushToast(message,'warning');
+const stop = (stream?:MediaStream|null) => stream?.getTracks().forEach(track => track.stop());
+const audio = { echoCancellation:true, noiseSuppression:true, autoGainControl:true };
+const camera = {width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30},facingMode:{ideal:'user'}};
 
-function cleanupMedia() {
-  if (activeSocket) activeSocket.onclose = null;
-  activeSocket?.close();
-  activeSocket = null;
-  activePc?.close();
-  activePc = null;
-  localStream?.getTracks().forEach((t) => t.stop());
-  localStream = null;
-  activeCallId = null;
+function explain(error:unknown) {
+  if (error instanceof ApiError) {
+    if (error.message === 'busy') return 'Already on another call. Try again shortly.';
+    if (error.message === 'call_size') return 'Select up to five relatives on the Calls page.';
+    if (error.status === 429) return 'Too many calls. Wait a minute and try again.';
+    if (error.status === 409 || error.status === 404) return 'This call is no longer available.';
+    if (error.status === 401) return 'Sign in again to call your family.';
+  }
+  if (error instanceof DOMException) {
+    if (error.name === 'NotAllowedError') return 'Allow microphone or camera access in your browser’s site settings, then retry.';
+    if (error.name === 'NotFoundError') return 'No matching device found. Check your microphone or camera.';
+    if (error.name === 'NotReadableError') return 'This device is busy. Close other camera or microphone apps and retry.';
+  }
+  return 'Could not connect. Check your network and try again.';
 }
 
-async function openSignaling(
-  callId: string,
-  mode: 'voice' | 'video',
-  isCaller: boolean,
-  onConnected: () => void,
-) {
-  cleanupMedia();
-  activeCallId = callId;
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
-  if (activeCallId !== callId) {
-    stream.getTracks().forEach(t => t.stop());
+function sendEnd(id:string, action:'reject'|'end') {
+  void api.transitionCall(id,action).catch(() => undefined);
+}
+
+function finish(message?:string, signal=true) {
+  const attempt = current;
+  const state = read();
+  current = undefined;
+  sequence++;
+  clearTimeout(attempt?.deadline);
+  clearInterval(attempt?.sync);
+  attempt?.transport?.close();
+  stop(state.local);
+  update(initial);
+  if (signal && attempt?.id) sendEnd(attempt.id,state.session?.status === 'incoming' ? 'reject' : 'end');
+  if (message) warn(message);
+}
+
+function timeout(attempt:Attempt, ms:number, message:string) {
+  clearTimeout(attempt.deadline);
+  attempt.deadline = window.setTimeout(() => {
+    if (attempt === current) finish(message);
+  },ms);
+}
+
+function flags():MediaFlags {
+  const {muted,video,sharing} = read();
+  return {muted,video,sharing};
+}
+
+function watchTrack(attempt:Attempt, track:MediaStreamTrack) {
+  track.onended = () => {
+    if (attempt !== current || !read().local?.getTracks().includes(track)) return;
+    if (track.kind === 'video') {
+      const restore = read().sharing && attempt.restoreCamera;
+      void replace(attempt,'video',null,false).then(() => {
+        if (restore && current === attempt) read().switchDevice('video');
+      });
+    } else {
+      update({muted:true,notice:'Microphone disconnected. Select a microphone or tap Unmute to retry.'});
+      attempt.transport?.broadcast(flags());
+    }
+  };
+}
+
+async function capture(attempt:Attempt, video:boolean, group:boolean) {
+  if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+    finish('Calling requires HTTPS and a browser with microphone access.');
+    return false;
+  }
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio,video:video && (group ?
+      {...camera,width:{ideal:640},height:{ideal:360},frameRate:{ideal:20}} : camera)});
+  } catch (error) {
+    if (!video || attempt !== current) throw error;
+    stream = await navigator.mediaDevices.getUserMedia({audio});
+    if (attempt === current) update({notice:'Camera unavailable. Continuing with voice. Tap Camera to retry.'});
+  }
+  if (attempt !== current) { stop(stream); return false; }
+  stream.getTracks().forEach(t => watchTrack(attempt,t));
+  for (const t of stream.getAudioTracks()) t.enabled = !read().muted;
+  update({local:stream,video:stream.getVideoTracks().length > 0});
+  return true;
+}
+
+async function replace(attempt:Attempt, kind:'audio'|'video', next:MediaStreamTrack|null, sharing:boolean) {
+  if (attempt !== current) { next?.stop(); return; }
+  const tracks = read().local?.getTracks() ?? [];
+  const retained = tracks.filter(t => t.kind !== kind);
+  if (next) {
+    if (kind === 'audio') next.enabled = !read().muted;
+    watchTrack(attempt,next);
+    retained.push(next);
+  }
+  const local = new MediaStream(retained);
+  tracks.filter(t => t.kind === kind).forEach(t => t.stop());
+  update({local,...(kind === 'video' ? {sharing,video:!!next} : {})});
+  await attempt.transport?.replace(kind,next,local);
+  if (attempt === current) attempt.transport?.broadcast(flags());
+}
+
+async function changeSource(kind:'audio'|'video'|'screen',deviceId?:string) {
+  const attempt = current;
+  const state = read();
+  if (!attempt || !state.local || state.switching) return;
+  update({switching:true,notice:''});
+  try {
+    if (kind === 'screen') {
+      if (state.sharing) {
+        await replace(attempt,'video',null,false);
+        if (!attempt.restoreCamera || attempt !== current) return;
+        kind = 'video';
+      } else {
+        const screen = await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+        attempt.restoreCamera = state.video;
+        await replace(attempt,'video',screen.getVideoTracks()[0],true);
+        return;
+      }
+    }
+    const old = state.local.getVideoTracks()[0];
+    const facing = old?.getSettings().facingMode === 'user' ? 'environment' : 'user';
+    const exact = deviceId ? {deviceId:{exact:deviceId}} : {};
+    const constraints = kind === 'video' ? {video:{...camera,...exact,
+      ...(old && !deviceId ? {facingMode:{ideal:facing}} : {})}} : {audio:{...audio,...exact}};
+    let source:MediaStream;
+    try { source = await navigator.mediaDevices.getUserMedia(constraints); }
+    catch (error) {
+      // Some mobile cameras require the previous lens to be released first.
+      if (attempt !== current || kind !== 'video' || !old || state.sharing ||
+          !(error instanceof DOMException && error.name === 'NotReadableError')) throw error;
+      await replace(attempt,'video',null,false);
+      if (attempt !== current) return;
+      source = await navigator.mediaDevices.getUserMedia(constraints);
+    }
+    await replace(attempt,kind,source.getTracks()[0],false);
+  } catch (error) {
+    if (attempt === current && !(kind === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError')) {
+      update({notice:explain(error)});
+    }
+  } finally { if (attempt === current) update({switching:false}); }
+}
+
+function connect(attempt:Attempt, call:CallInfo) {
+  if (current !== attempt || !read().local) return;
+  const people = call.people.filter(p => p.id !== attempt.user);
+  session({people});
+  if (attempt.transport) { attempt.transport.updateRoster(call); return; }
+  session({status:'connecting'});
+  timeout(attempt,40000,'Could not establish a media connection. Try another network or check the relay configuration.');
+  attempt.transport = new CallTransport(call, read().local!, flags(), peers => {
+    if (attempt !== current) return;
+    update({peers});
+    const status = read().session;
+    if (Object.values(peers).some(p => p.connected)) {
+      clearTimeout(attempt.deadline);
+      session({status:'active',startedAt:status?.startedAt ?? Date.now()});
+    } else if (status?.status === 'active') {
+      session({status:'reconnecting'});
+      timeout(attempt,35000,'The connection was lost. Please call again.');
+    }
+  });
+}
+
+function monitor(attempt:Attempt) {
+  attempt.lastSync = Date.now();
+  attempt.sync = window.setInterval(() => {
+    if (attempt !== current) return;
+    if (Date.now() - (attempt.lastSync ?? 0) > 55000) { finish('Lost contact with the call server.'); return; }
+    void syncCall();
+  },7000);
+}
+
+async function syncCall(id?:string, state?:string) {
+  if (!isLiveSession()) return;
+  const attempt = current;
+  if (attempt && (!attempt.id || (id && attempt.id !== id))) return;
+  if (attempt && (state === 'ended' || state === 'rejected')) {
+    finish(state === 'rejected' ? 'Call declined.' : 'Call ended.',false);
     return;
   }
-  const settings = useCallStore.getState().session?.participants[0];
-  stream.getAudioTracks().forEach(track => { track.enabled = !settings?.isMuted; });
-  stream.getVideoTracks().forEach(track => { track.enabled = !!settings?.isVideoOn; });
-  localStream = stream;
-  useCallStore.setState({ local: stream });
-  const pc = new RTCPeerConnection({
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-  });
-  activePc = pc;
-  pc.ontrack = event => {
-    if (activePc === pc) useCallStore.setState({ remote: event.streams[0] });
-  };
-  pc.onconnectionstatechange = () => {
-    if (activePc !== pc) return;
-    if (pc.connectionState === 'connected') onConnected();
-    if (pc.connectionState === 'failed') useCallStore.getState().endCall();
-  };
-  localStream?.getTracks().forEach((track) => pc.addTrack(track, localStream!));
-
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(`${proto}//${location.host}/api/v1/calls/${encodeURIComponent(callId)}/signaling`);
-  activeSocket = ws;
-  ws.onclose = () => { if (activeSocket === ws) useCallStore.getState().endCall(); };
-  const candidates: RTCIceCandidateInit[] = [];
-
-  pc.onicecandidate = (ev) => {
-    if (ev.candidate && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'ice', data: JSON.stringify(ev.candidate) }));
-    }
-  };
-
-  ws.onmessage = async (ev) => {
-    const msg = JSON.parse(ev.data) as { type: string; data?: string };
-    if (msg.type === 'ready') {
-      if (isCaller) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        ws.send(JSON.stringify({ type: 'offer', data: JSON.stringify(offer) }));
+  if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
+  const seq = ++sequence;
+  try {
+    const context = await ensureLiveContext();
+    if (seq !== sequence || current !== attempt) return;
+    const call = attempt?.id ? await api.getCall(attempt.id) : await api.ringing();
+    if (seq !== sequence || current !== attempt || !isLiveSession() || !call) return;
+    if (!attempt) {
+      const inbound:Attempt = {id:call.id,user:context.userId};
+      current = inbound;
+      const people = call.people.filter(p => p.id !== context.userId);
+      const caller = people.find(p => p.id === call.caller)?.name || 'Family member';
+      update({...initial,session:{id:call.id,mode:call.mode,status:'incoming',people,
+        title:people.length > 1 ? caller + ' · Group call' : caller}});
+      timeout(inbound,60000,'Missed call from ' + caller);
+      monitor(inbound);
+    } else {
+      attempt.lastSync = Date.now();
+      if (call.state === 'active' && !attempt.answering) {
+        if (read().session?.status === 'incoming') finish('Answered on another device.',false);
+        else connect(attempt,call);
       }
-    } else if (msg.type === 'offer' && msg.data) {
-      await pc.setRemoteDescription(JSON.parse(msg.data) as RTCSessionDescriptionInit);
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      ws.send(JSON.stringify({ type: 'answer', data: JSON.stringify(answer) }));
-    } else if (msg.type === 'answer' && msg.data) {
-      await pc.setRemoteDescription(JSON.parse(msg.data) as RTCSessionDescriptionInit);
-    } else if (msg.type === 'ice' && msg.data) {
-      candidates.push(JSON.parse(msg.data) as RTCIceCandidateInit);
     }
-    if (pc.remoteDescription) {
-      for (const candidate of candidates.splice(0)) await pc.addIceCandidate(candidate);
+  } catch (error) {
+    if (seq !== sequence || current !== attempt || !attempt) return;
+    if (error instanceof ApiError && [401,403,404,409].includes(error.status)) {
+      finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.',false);
     }
-  };
+  }
 }
 
-const buildParticipants = (memberIds: string[], videoOn: boolean): CallParticipant[] => {
-  return memberIds
-    .map((id) => MOCK_MEMBERS.find((m) => m.id === id))
-    .filter((m): m is NonNullable<typeof m> => Boolean(m))
-    .map((m, index) => ({
-      memberId: m.id,
-      name: m.preferredName,
-      relationshipLabel: m.relationshipLabel,
-      initials: m.initials,
-      isMuted: false,
-      isVideoOn: videoOn,
-      isSpeaking: index === 0,
-    }));
-};
-
-export const useCallStore = create<CallState>((set, get) => ({
-  session: null, local: null, remote: null,
-  isMinimized: false,
-  startOutgoingCall: (mode, title, memberIds) => {
-    if (isLiveSession()) {
-      void (async () => {
-        const ctx = await ensureLiveContext();
-        const targets = memberIds.filter(id => id !== ctx.userId);
-        if (targets.length !== 1) throw new Error('Choose one family member.');
-        const direct = await directChat(targets[0]);
-        const call = await apnaaApi.startCall(direct.id, mode);
-        activeCallId = call.id;
-        window.setTimeout(() => {
-          if (activeCallId === call.id && get().session?.status === 'outgoing') get().endCall();
-        }, 60000);
-        set({
-          isMinimized: false,
-          session: {
-            id: call.id,
-            mode,
-            status: 'outgoing',
-            title,
-            participants: [
-              {
-                memberId: ctx.userId,
-                name: ctx.userName || 'You',
-                relationshipLabel: 'Family',
-                initials: 'ME',
-                isMuted: false,
-                isVideoOn: mode === 'video',
-                isSpeaking: true,
-              },
-            ],
-            quality: 'excellent',
-          },
-        });
-      })().catch(() => useToastStore.getState().pushToast('Could not start this call. Choose one available family member.', 'warning'));
-      return;
-    }
-
-    const participants = buildParticipants(memberIds, mode === 'video');
-    set({
-      isMinimized: false,
-      session: {
-        id: `call-${Date.now()}`,
-        mode,
-        status: 'outgoing',
-        title,
-        participants,
-        quality: 'excellent',
-      },
-    });
-    setTimeout(() => {
-      set((s) =>
-        s.session && s.session.status === 'outgoing'
-          ? { session: { ...s.session, status: 'active', startedAt: Date.now() } }
-          : s,
-      );
-    }, 2200);
-  },
-  simulateIncomingCall: (mode) => {
-    set({
-      isMinimized: false,
-      session: {
-        id: `call-${Date.now()}`,
-        mode,
-        status: 'incoming',
-        title: 'Aaji (Vasudha)',
-        participants: buildParticipants(['member-aaji', 'member-aarav'], mode === 'video'),
-        quality: 'good',
-      },
-    });
-  },
-  handleCallEvent: async (callId, state) => {
-    if (state === 'ended' || state === 'rejected') {
-      if (activeCallId === callId) {
-        cleanupMedia();
-        set({ session: null, local: null, remote: null, isMinimized: false });
-      }
-      return;
-    }
-    if (state === 'active') {
-      const current = get().session;
-      if (current?.id !== callId || current.status !== 'outgoing' || activePc) return;
-      try {
-        await openSignaling(callId, current.mode, true, () => {
-          set(s => s.session?.id === callId ? { session: { ...s.session, status: 'active', startedAt: Date.now() } } : s);
-        });
-      } catch {
-        useToastStore.getState().pushToast('Check camera and microphone access.', 'warning');
-        get().endCall();
-      }
-      return;
-    }
-    if (state !== 'incoming' || get().session) return;
+async function dial(mode:Mode,title:string,ids:string[],conversation?:string) {
+  if (current) { update({isMinimized:false}); return; }
+  const attempt:Attempt = {};
+  current = attempt;
+  const demo = !isLiveSession();
+  update({...initial,session:{id:'',title,mode,status:demo?'outgoing':'preparing',people:[],demo}});
+  if (demo) {
+    attempt.deadline = window.setTimeout(() => {
+      if (current === attempt) session({status:'active',startedAt:Date.now()});
+    },1800);
+    update({video:mode === 'video'});
+    return;
+  }
+  try {
     const ctx = await ensureLiveContext();
-    const call = await apnaaApi.getCall(callId).catch(() => null);
-    if (!call || call.recipient !== ctx.userId || call.state !== 'incoming' || get().session) return;
-    window.setTimeout(() => {
-      if (activeCallId === callId && get().session?.status === 'incoming') get().endCall();
-    }, Math.max(0, Date.parse(call.expires) - Date.now()));
-    activeCallId = call.id;
-    set({
-      isMinimized: false,
-      session: {
-        id: call.id,
-        mode: call.mode,
-        status: 'incoming',
-        title: 'Family Call',
-        participants: [
-          {
-            memberId: ctx.userId,
-            name: 'Family Member',
-            relationshipLabel: 'Family',
-            initials: 'FM',
-            isMuted: false,
-            isVideoOn: call.mode === 'video',
-            isSpeaking: true,
-          },
-        ],
-        quality: 'good',
-      },
-    });
-  },
-  acceptIncomingCall: () => {
-    const current = get().session;
-    if (isLiveSession() && current && activeCallId) {
-      const cid = activeCallId;
-      void (async () => {
-        await apnaaApi.transitionCall(cid, 'accept');
-        if (cid !== activeCallId) return;
-        await openSignaling(cid, current.mode, false, () => {
-          set((s) =>
-            s.session
-              ? { session: { ...s.session, status: 'active', startedAt: Date.now() } }
-              : s,
-          );
-        });
-      })().catch(() => {
-        useToastStore.getState().pushToast('Call unavailable. Check microphone and camera access.', 'warning');
-        get().endCall();
-      });
+    if (current !== attempt) return;
+    attempt.user = ctx.userId;
+    const participants = [...new Set([ctx.userId, ...ids])];
+    if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
+    timeout(attempt,60000,'Could not start the call. Check your permissions and try again.');
+    if (!await capture(attempt,mode === 'video',participants.length > 2)) return;
+    if (current !== attempt) return;
+    const others = participants.filter(uid => uid !== ctx.userId);
+    let chat = conversation;
+    if (!chat && others.length === 1) chat = (await directChat(others[0])).id;
+    if (!chat) {
+      const chats = await api.conversations(ctx.familyId);
+      if (current !== attempt) return;
+      const match = chats.find(c => !c.archived && c.kind === 'group' && c.participant_ids.length === participants.length &&
+        participants.every(id => c.participant_ids.includes(id)));
+      chat = (match ?? await api.createConversation(ctx.familyId,'group',participants)).id;
+    }
+    if (current !== attempt) return;
+    const call = await api.startCall(chat,mode);
+    if (current !== attempt) { sendEnd(call.id,'end'); return; }
+    attempt.id = call.id;
+    session({id:call.id,status:'outgoing',people:call.people.filter(p => p.id !== ctx.userId)});
+    timeout(attempt,60000,'No answer.');
+    monitor(attempt);
+    void syncCall();
+  } catch (error) {
+    if (current === attempt) finish(explain(error));
+  }
+}
+
+async function answer(audioOnly=false) {
+  const attempt = current;
+  const incoming = read().session;
+  if (!attempt?.id || incoming?.status !== 'incoming' || attempt.answering) return;
+  attempt.answering = true;
+  sequence++;
+  session({status:'preparing'});
+  try {
+    if (!await capture(attempt,incoming.mode === 'video' && !audioOnly,incoming.people.length > 1)) return;
+    const call = await api.transitionCall(attempt.id,'accept');
+    if (current !== attempt) return;
+    attempt.answering = false;
+    attempt.lastSync = Date.now();
+    connect(attempt,call);
+  } catch (error) {
+    if (current === attempt) finish(explain(error),!(error instanceof ApiError));
+  }
+}
+
+export const useCallStore = create<CallState>(() => ({
+  ...initial,
+  startOutgoingCall:dial,
+  acceptIncomingCall:answer,
+  handleCallEvent:syncCall,
+  endCall:() => finish(),
+  toggleMinimize:() => update({isMinimized:!read().isMinimized}),
+  toggleMute:() => {
+    const mic = read().local?.getAudioTracks()[0];
+    if (mic?.readyState === 'ended') {
+      update({muted:false});
+      void changeSource('audio');
       return;
     }
-    set((s) =>
-      s.session
-        ? { session: { ...s.session, status: 'active', startedAt: Date.now() } }
-        : s,
-    );
+    if (mic) mic.enabled = read().muted;
+    update({muted:!read().muted});
+    current?.transport?.broadcast(flags());
   },
-  endCall: () => {
-    const cid = activeCallId;
-    cleanupMedia();
-    if (isLiveSession() && cid) {
-      void apnaaApi.transitionCall(cid, 'end').catch(() => undefined);
-    }
-    set({ session: null, local: null, remote: null, isMinimized: false });
+  toggleCamera:() => {
+    if (!current || read().switching) return;
+    if (read().session?.demo) update({video:!read().video});
+    else if (read().sharing) void changeSource('screen');
+    else if (read().video) void replace(current,'video',null,false);
+    else void changeSource('video');
   },
-  toggleMute: () =>
-    set((s) => {
-      if (!s.session) return s;
-      const nextMuted = !(s.session.participants[0]?.isMuted ?? false);
-      localStream?.getAudioTracks().forEach((t) => {
-        t.enabled = !nextMuted;
-      });
-      return {
-        session: {
-          ...s.session,
-          participants: s.session.participants.map((p, idx) =>
-            idx === 0 ? { ...p, isMuted: !p.isMuted } : p,
-          ),
-        },
-      };
-    }),
-  toggleCamera: () =>
-    set((s) => {
-      if (!s.session) return s;
-      const nextVideo = !(s.session.participants[0]?.isVideoOn ?? false);
-      localStream?.getVideoTracks().forEach((t) => {
-        t.enabled = nextVideo;
-      });
-      return {
-        session: {
-          ...s.session,
-          participants: s.session.participants.map((p, idx) =>
-            idx === 0 ? { ...p, isVideoOn: !p.isVideoOn } : p,
-          ),
-        },
-      };
-    }),
-  toggleMinimize: () => set((s) => ({ isMinimized: !s.isMinimized })),
+  switchDevice:changeSource,
+  shareScreen:() => void changeSource('screen'),
 }));

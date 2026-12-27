@@ -43,21 +43,21 @@ const DeliveryBadge: React.FC<{
   switch (state) {
     case 'sending':
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--ink-muted)]">
+        <span className="inline-flex items-center gap-1 text-[11px] text-white/80">
           <Clock className="h-3 w-3" />
           Sending
         </span>
       );
     case 'queued_offline':
       return (
-        <span className="inline-flex items-center gap-1 font-medium text-[11px] text-[var(--accent-ochre)]">
+        <span className="inline-flex items-center gap-1 font-medium text-[11px] text-[#FFE0B2]">
           <CloudOff className="h-3 w-3" />
           Queued offline · Saved on device
         </span>
       );
     case 'synchronizing':
       return (
-        <span className="inline-flex items-center gap-1 font-medium text-[11px] text-[var(--accent-ochre)]">
+        <span className="inline-flex items-center gap-1 font-medium text-[11px] text-[#FFE0B2]">
           <RefreshCw className="h-3 w-3 animate-spin" />
           Synchronizing
         </span>
@@ -67,7 +67,7 @@ const DeliveryBadge: React.FC<{
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex cursor-pointer items-center gap-1 font-medium text-[11px] text-[var(--accent-crimson)] underline"
+          className="inline-flex cursor-pointer items-center gap-1 font-medium text-[11px] text-[#FFD0C8] underline"
         >
           <AlertCircle className="h-3 w-3" />
           Failed · Tap to retry
@@ -76,7 +76,7 @@ const DeliveryBadge: React.FC<{
     case 'delivered':
     default:
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--accent-sage)]">
+        <span className="inline-flex items-center gap-1 font-medium text-[11px] text-[#C8F0DC]">
           <Check className="h-3 w-3" />
           Delivered
         </span>
@@ -133,7 +133,7 @@ export const ConversationsPage: React.FC = () => {
   >({});
 
   const { simulatedOffline, setNetworkSyncState, setPendingCount } = useAppPreferences();
-  const { startOutgoingCall } = useCallStore();
+  const startOutgoingCall = useCallStore(s => s.startOutgoingCall);
   const { pushToast } = useToastStore();
 
   const { data: fetchedMessages = [] } = useQuery({
@@ -148,8 +148,14 @@ export const ConversationsPage: React.FC = () => {
     const extras = localMessagesByThread[selectedId] ?? [];
     const byId = new Map<string, ChatMessage>();
     for (const m of fetchedMessages) byId.set(m.id, m);
-    const sent = new Set(fetchedMessages.map(m => m.operationId));
-    for (const m of extras) if (!sent.has(m.id)) byId.set(m.id, m);
+    const sentOps = new Set(
+      fetchedMessages.map(m => m.operationId).filter((op): op is string => Boolean(op)),
+    );
+    for (const m of extras) {
+      if (!byId.has(m.id) && !(m.operationId && sentOps.has(m.operationId)) && !sentOps.has(m.id)) {
+        byId.set(m.id, m);
+      }
+    }
     return Array.from(byId.values());
   }, [fetchedMessages, localMessagesByThread, selectedId]);
 
@@ -157,9 +163,10 @@ export const ConversationsPage: React.FC = () => {
   const latest = messages.at(-1)?.id;
   React.useLayoutEffect(() => {
     const list = messageList.current;
-    if (!list || !inThread || !latest) return;
+    if (!list || !latest) return;
     const toLatest = () => { list.scrollTop = list.scrollHeight; };
     toLatest();
+    if (!inThread) return;
     // Keep the latest message visible when the keyboard changes the viewport.
     let pinned = true;
     const track = () => { pinned = list.scrollHeight - list.clientHeight - list.scrollTop < 32; };
@@ -410,13 +417,15 @@ export const ConversationsPage: React.FC = () => {
                     <h2 className="font-display truncate text-lg font-medium text-[var(--room-text)]">
                       {activeConversation.title}
                     </h2>
-                    <span className="hidden rounded-full border border-[var(--room-accent)]/30 bg-[var(--room-accent)]/15 px-2.5 py-0.5 text-[10px] font-medium text-[var(--room-muted)] sm:inline-block">
-                      Tea Veranda
-                    </span>
+                    {!home && (
+                      <span className="hidden rounded-full border border-[var(--room-accent)]/30 bg-[var(--room-accent)]/15 px-2.5 py-0.5 text-[10px] font-medium text-[var(--room-muted)] sm:inline-block">
+                        Tea Veranda
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#9FD1B9]">
                     <Lock className="h-3 w-3 shrink-0" />
-                    <span className="truncate">Private to your family<span className="hidden lg:inline"> · {activeConversation.topic}</span></span>
+                    <span className="truncate">Private to your family{activeConversation.topic ? <span className="hidden lg:inline"> · {activeConversation.topic}</span> : null}</span>
                   </p>
                 </div>
               </div>
@@ -430,6 +439,7 @@ export const ConversationsPage: React.FC = () => {
                       'voice',
                       activeConversation.title,
                       activeConversation.participantIds,
+                      activeConversation.id,
                     )
                   }
                   className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-white/5 text-[var(--room-text)] transition hover:bg-white/15"
@@ -444,6 +454,7 @@ export const ConversationsPage: React.FC = () => {
                       'video',
                       activeConversation.title,
                       activeConversation.participantIds,
+                      activeConversation.id,
                     )
                   }
                   className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-full border border-[var(--room-accent)]/35 bg-[var(--room-accent)]/20 text-[var(--room-text)] transition hover:bg-[var(--room-accent)]/35"
@@ -455,6 +466,15 @@ export const ConversationsPage: React.FC = () => {
 
             {/* Messages Area */}
             <div ref={messageList} className="message-scroll flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+              {messages.length === 0 && (
+                <div className="flex h-full min-h-[200px] items-center justify-center">
+                  <EmptyState
+                    icon={<Lock className="h-5 w-5" />}
+                    title="No messages yet"
+                    description="Messages here are end-to-end encrypted between your family’s devices."
+                  />
+                </div>
+              )}
               {messages.map((msg) => {
                 const isSelf = msg.senderId === selfId;
                 const isVoicePlaying = playingVoiceId === msg.id;
@@ -580,7 +600,7 @@ export const ConversationsPage: React.FC = () => {
                         <div className="flex items-center gap-2">
                           <span
                             className={`font-mono-meta text-[11px] ${
-                              isSelf ? 'text-[var(--room-muted)]/70' : 'text-[var(--room-ink)]'
+                              isSelf ? 'text-white/80' : 'text-[var(--room-ink)]/75'
                             }`}
                           >
                             {msg.createdAt}
@@ -610,7 +630,7 @@ export const ConversationsPage: React.FC = () => {
                             aria-label="Reply to message"
                             className={`cursor-pointer rounded-full p-1 ${
                               isSelf
-                                ? 'text-[var(--room-muted)]/75 hover:bg-white/10 hover:text-white'
+                                ? 'text-white/80 hover:bg-white/15 hover:text-white'
                                 : 'text-[var(--room-ink)] hover:bg-[var(--room-paper)] hover:text-[var(--room-ink)]'
                             }`}
                           >

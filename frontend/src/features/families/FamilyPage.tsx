@@ -46,7 +46,7 @@ function getLocalCityTime(timezone: string): string {
 
 export const FamilyPage: React.FC = () => {
   const navigate = useNavigate();
-  const { startOutgoingCall } = useCallStore();
+  const startOutgoingCall = useCallStore(s => s.startOutgoingCall);
   const { pushToast } = useToastStore();
 
   const { data: members = [], isLoading: loadingMembers } = useQuery({
@@ -190,7 +190,7 @@ export const FamilyPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {member.id !== 'member-aarav' && (
+                      {member.id !== selfId && (
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
