@@ -155,8 +155,10 @@ async function request<T>(
   path: string,
   body?: unknown,
   method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch('/api/v1/' + path, {
+    signal,
     credentials: 'include',
     keepalive: path.startsWith('calls/') && (path.endsWith('/end') || path.endsWith('/reject')),
     ...(body === undefined && method === 'POST' ? {} : {
@@ -252,12 +254,21 @@ export const apnaaApi = {
     allPages<{ id: string; author_id: string; created_at: string; ciphertext: string }>(
       section + '/' + encodeURIComponent(id) + '/responses'),
   completeActivity: (id: string) => request<boolean>(`activities/${encodeURIComponent(id)}/complete`, {}),
-  callIce: () => request<RTCIceServer[]>('calls/ice'),
+  callIce: async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      return await request<RTCIceServer[]>('calls/ice', undefined, 'POST', controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  },
   startCall: (conversationId: string, mode: 'voice' | 'video') =>
     request<CallInfo>('calls?include_ice=false', { conversation_id: conversationId, mode }),
   ringing: () => request<CallInfo | null>('calls/live'),
   callHistory: (family: string) => request<CallInfo[]>('calls/history?family_id=' + encodeURIComponent(family)),
-  getCall: (callId: string) => request<CallInfo>(`calls/${encodeURIComponent(callId)}?include_ice=false`),
+  getCall: (callId: string, signal?: AbortSignal) =>
+    request<CallInfo>(`calls/${encodeURIComponent(callId)}?include_ice=false`, undefined, 'POST', signal),
   transitionCall: (callId: string, action: 'accept' | 'reject' | 'end') =>
     request<CallInfo>(`calls/${encodeURIComponent(callId)}/${action}${action === 'accept' ? '?include_ice=false' : ''}`, {}),
   transcribe: (body: {

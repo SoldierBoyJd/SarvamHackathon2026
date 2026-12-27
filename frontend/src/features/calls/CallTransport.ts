@@ -12,6 +12,7 @@ type Link = {
   queue: Promise<void>;
   pending: RTCIceCandidateInit[];
   restart?: number;
+  retries: number;
   iceFlush?: number;
   iceBatch: RTCIceCandidateInit[];
 };
@@ -47,6 +48,10 @@ export class CallTransport {
   private retry?: number;
   private heartbeat?: number;
   private stats?: number;
+  private rendezvous?: number;
+  private retriedSocket = false;
+  private relayRefresh?: Promise<void>;
+  private refreshIce?: () => Promise<RTCIceServer[]>;
   private attempts = 0;
   private flags: MediaFlags;
   private stream: MediaStream;
@@ -58,16 +63,32 @@ export class CallTransport {
     stream: MediaStream,
     flags: MediaFlags,
     report: (peers: Record<string, Remote>) => void,
+    refreshIce?: () => Promise<RTCIceServer[]>,
   ) {
     this.call = call;
     this.stream = stream;
     this.flags = flags;
     this.report = report;
+    this.refreshIce = refreshIce;
     this.connect();
     this.stats = window.setInterval(() => void this.measure(), 5000);
   }
 
   private lastPublished: Record<string, Remote> = {};
+
+  connectionProblem() {
+    if (!this.links.size || this.socket?.readyState !== WebSocket.OPEN) {
+      return 'The other device could not join signaling. Please call again.';
+    }
+    if (![...this.links.values()].some(link => link.pc.remoteDescription)) {
+      return 'The other device did not finish call setup. Please call again.';
+    }
+    if (!this.call.ice_servers?.some(server =>
+      [server.urls].flat().some(url => /^turns?:/.test(url)))) {
+      return 'No direct connection and no relay available. Try another network.';
+    }
+    return 'Could not connect through the network or relay. Try switching networks.';
+  }
 
   private publish() {
     if (this.stopped) return;
@@ -115,6 +136,15 @@ export class CallTransport {
       if (this.stopped || this.socket !== ws) return;
       this.attempts = 0;
       arm();
+      clearTimeout(this.rendezvous);
+      if (!this.retriedSocket && !this.links.size) {
+        this.rendezvous = window.setTimeout(() => {
+          if (!this.stopped && this.socket === ws && !this.links.size) {
+            this.retriedSocket = true;
+            ws.close();
+          }
+        }, 8000);
+      }
       for (const id of this.links.keys()) this.send(id, 'media', this.flags);
     };
     ws.onclose = () => {
@@ -138,11 +168,11 @@ export class CallTransport {
       }
       if (!frame.peer) return;
       if (frame.type === 'ready') {
+        clearTimeout(this.rendezvous);
         const existing = this.links.get(frame.peer);
         if (
           existing &&
           (existing.pc.connectionState === 'connected' ||
-            existing.pc.connectionState === 'connecting' ||
             existing.pc.iceConnectionState === 'connected' ||
             existing.pc.iceConnectionState === 'completed')
         ) {
@@ -185,7 +215,8 @@ export class CallTransport {
   }
 
   updateRoster(call: CallInfo) {
-    this.call = call;
+    // Poll responses deliberately omit TURN credentials. Keep them for late joins.
+    this.call = { ...call, ice_servers: call.ice_servers ?? this.call.ice_servers };
     for (const id of this.links.keys()) {
       if (!call.people.some((p) => p.id === id && p.state === 'joined')) {
         this.remove(id);
@@ -194,21 +225,44 @@ export class CallTransport {
     }
   }
 
+  private refreshRelays() {
+    if (!this.refreshIce) return;
+    this.relayRefresh ??= this.refreshIce().then(servers => {
+      if (this.stopped || !servers.some(s => [s.urls].flat().some(url => /^turns?:/.test(url)))) return;
+      this.call = { ...this.call, ice_servers: servers };
+      for (const {pc, remote} of this.links.values()) {
+        if (!remote.connected) pc.setConfiguration({ ...pc.getConfiguration(), iceServers: servers });
+      }
+    }).catch(() => undefined);
+    return this.relayRefresh;
+  }
+
+  private async recover(id: string, link: Link) {
+    if (this.links.get(id) !== link || link.remote.connected || link.retries >= 3) return;
+    link.retries++;
+    // A blocked path can stay in "checking" until the UI deadline. Refresh
+    // credentials once and retry even when the browser never reports failure.
+    // Replaying lost SDP needs no provider round trip.
+    if (link.pc.signalingState !== 'have-local-offer') await this.refreshRelays();
+    if (this.links.get(id) !== link || link.remote.connected) return;
+    if (!link.offer) {
+      this.send(id, 'restart', {});
+    } else if (link.pc.signalingState === 'have-local-offer') {
+      // The offer or answer was lost. Replay the outstanding description,
+      // now including candidates gathered since the original send.
+      this.send(id, 'offer', link.pc.localDescription);
+    } else {
+      await this.offer(id, link, true);
+    }
+    if (link.retries < 3) this.scheduleRestart(id, link, 8000);
+  }
+
   private scheduleRestart(id: string, link: Link, delayMs: number) {
     clearTimeout(link.restart);
     link.restart = window.setTimeout(() => {
       if (this.links.get(id) !== link || link.remote.connected) return;
-      if (link.offer) {
-        if (link.pc.signalingState !== 'stable') {
-          this.scheduleRestart(id, link, 1200);
-          return;
-        }
-        link.queue = link.queue
-          .then(() => this.offer(id, link, true))
-          .catch(() => this.socket?.close());
-      } else {
-        this.send(id, 'restart', {});
-      }
+      link.queue = link.queue.then(() => this.recover(id, link))
+        .catch(() => { if (this.links.get(id) === link) this.socket?.close(); });
     }, delayMs);
   }
 
@@ -234,8 +288,9 @@ export class CallTransport {
       sharing: false,
       weak: false,
     };
-    const link: Link = { pc, remote, audio, video, offer, queue: Promise.resolve(), pending: [], iceBatch: [] };
+    const link: Link = { pc, remote, audio, video, offer, retries: 0, queue: Promise.resolve(), pending: [], iceBatch: [] };
     this.links.set(id, link);
+    this.scheduleRestart(id, link, offer ? 7000 : 10500);
 
     const handleState = () => {
       if (this.links.get(id) !== link) return;
@@ -250,9 +305,10 @@ export class CallTransport {
       remote.connected = connected;
       this.publish();
       if (connected) {
+        link.retries = 0;
         clearTimeout(link.restart);
       } else if (failed) {
-        this.scheduleRestart(id, link, 150);
+        this.scheduleRestart(id, link, link.retries ? 3000 : 250);
       } else if (disconnected) {
         this.scheduleRestart(id, link, 2400);
       }
@@ -288,14 +344,16 @@ export class CallTransport {
     if (link.pc.signalingState !== 'stable') return;
     const offer = await link.pc.createOffer({ iceRestart: restart });
     await link.pc.setLocalDescription(offer);
-    if (this.links.get(id) === link) this.send(id, 'offer', offer);
+    if (this.links.get(id) === link) this.send(id, 'offer', link.pc.localDescription);
   }
 
   private async receive(frame: Signal, link: Link) {
     const { peer: id, type } = frame;
     const { pc } = link;
     if (type === 'ready' || type === 'restart') {
-      if (link.offer) await this.offer(id, link, type === 'restart');
+      if (link.offer && type === 'restart' && pc.signalingState === 'have-local-offer') {
+        this.send(id, 'offer', pc.localDescription);
+      } else if (link.offer) await this.offer(id, link, type === 'restart');
       return;
     }
     const body = JSON.parse(frame.data);
@@ -311,6 +369,7 @@ export class CallTransport {
       }
     } else if ((type === 'offer' && !link.offer) || (type === 'answer' && link.offer)) {
       if (body.type !== type) return;
+      if (type === 'answer' && pc.signalingState !== 'have-local-offer') return;
       await pc.setRemoteDescription(body);
       if (type === 'offer') {
         // Bind local media to the transceivers associated with the remote offer.
@@ -325,7 +384,7 @@ export class CallTransport {
         }));
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        if (this.links.get(id) === link) this.send(id, 'answer', answer);
+        if (this.links.get(id) === link) this.send(id, 'answer', pc.localDescription);
       }
       for (const candidate of link.pending.splice(0)) {
         await pc.addIceCandidate(candidate).catch(() => undefined);
@@ -351,6 +410,7 @@ export class CallTransport {
     clearTimeout(this.retry);
     clearTimeout(this.heartbeat);
     clearInterval(this.stats);
+    clearTimeout(this.rendezvous);
     this.socket?.close();
     for (const id of this.links.keys()) this.remove(id);
   }

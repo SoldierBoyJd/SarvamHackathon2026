@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hmac
+import logging
 import secrets
 from datetime import timedelta
 from typing import Literal
@@ -10,6 +11,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationError
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from .auth import Auth, authenticate, cookie, digest
 from .core import DB, Input, cfg, check, now, sessions
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/calls")
 RING = timedelta(seconds=60)
 LEASE = timedelta(seconds=65)
 MAX_SEATS = 6
+log = logging.getLogger("uvicorn.error")
 
 
 class Start(Input):
@@ -48,11 +51,20 @@ async def ice_servers():
                     json={"ttl": 10800},
                 )
                 if r.is_success:
-                    cf_servers = r.json().get("iceServers")
-                    if isinstance(cf_servers, list) and cf_servers:
+                    payload = r.json()
+                    cf_servers = payload.get("iceServers") if isinstance(payload, dict) else None
+                    if isinstance(cf_servers, dict):
+                        cf_servers = [cf_servers]
+                    if isinstance(cf_servers, list) and any(
+                        isinstance(server, dict)
+                        and server.get("username")
+                        and server.get("credential")
+                        for server in cf_servers
+                    ):
                         return cf_servers
+                log.warning("turn_credentials_unavailable status=%s", r.status_code)
         except (httpx.HTTPError, ValueError):
-            pass
+            log.warning("turn_credentials_unavailable")
     secret = cfg.turn_secret.get_secret_value()
     static_cred = cfg.turn_credential.get_secret_value()
     if cfg.turn_urls and secret:
@@ -88,18 +100,44 @@ def present(seat):
     return seat.state in ("incoming", "joined") and seat.expires > now()
 
 
-async def authorized(db, s, cid, lock=False):
+def has_live_peer():
+    other = aliased(CallSeat)
+    return (
+        select(other.user_id)
+        .where(
+            other.call_id == CallSeat.call_id,
+            other.user_id != CallSeat.user_id,
+            other.state.in_(["incoming", "joined"]),
+            other.expires > now(),
+        )
+        .exists()
+    )
+
+
+async def authorized(db, s, cid, lock=False, allow_closed=False):
     call = await db.get(Call, cid, with_for_update=lock or None)
     seat = await db.get(CallSeat, (cid, s.user_id))
     check(call and seat, 404, "not_found")
     await access(db, s, call.conversation_id)
-    check(
-        call.expires > now() and call.state in ("incoming", "active") and present(seat),
-        409,
-        "closed",
-    )
     check(not seat.device_id or seat.device_id == s.device_id, 409, "answered_elsewhere")
+    if not allow_closed:
+        check(
+            call.expires > now() and call.state in ("incoming", "active") and present(seat),
+            409,
+            "closed",
+        )
     return call, seat
+
+
+def terminal_state(call, mine, people):
+    """Resolve the caller's view, including a departure from a still-active group."""
+    if call.state in ("ended", "rejected"):
+        return call.state
+    if not present(mine):
+        return mine.state if mine.state in ("rejected", "left") else "ended"
+    if call.expires <= now() or sum(present(p) for p in people.values()) < 2:
+        return "ended"
+    return None
 
 
 async def describe(db, call, s, people, history=False, names=None):
@@ -159,6 +197,7 @@ async def start(body: Start, s: Auth, db: DB, include_ice: bool = True):
                 CallSeat.user_id.in_(users),
                 CallSeat.state.in_(["incoming", "joined"]),
                 CallSeat.expires > now(),
+                has_live_peer(),
             )
         )
     )
@@ -212,6 +251,7 @@ async def live(s: Auth, db: DB):
             CallSeat.user_id == s.user_id,
             CallSeat.state == "incoming",
             CallSeat.expires > now(),
+            has_live_peer(),
             Call.state.in_(["incoming", "active"]),
             Call.expires > now(),
         )
@@ -220,7 +260,8 @@ async def live(s: Auth, db: DB):
     )
     if not cid:
         return None
-    return await info(cid, s, db)
+    result = await info(cid, s, db, include_ice=False)
+    return result if result["state"] == "incoming" else None
 
 
 @router.get("/history")
@@ -258,11 +299,13 @@ async def history(family_id: UUID, s: Auth, db: DB):
 
 @router.get("/{cid}")
 async def info(cid: UUID, s: Auth, db: DB, include_ice: bool = True):
-    call, _ = await authorized(db, s, cid)
+    call, me = await authorized(db, s, cid, allow_closed=True)
     people = await seats(db, cid)
-    check(sum(present(p) for p in people.values()) >= 2, 409, "closed")
     result = await describe(db, call, s, people)
-    if include_ice and people[s.user_id].state == "joined":
+    closed = terminal_state(call, me, people)
+    if closed:
+        result["state"] = closed
+    elif include_ice and me.state == "joined":
         await db.commit()
         result["ice_servers"] = await ice_servers()
     return result
@@ -272,8 +315,15 @@ async def info(cid: UUID, s: Auth, db: DB, include_ice: bool = True):
 async def transition(
     cid: UUID, action: Literal["accept", "reject", "end"], db: DB, s: Auth, include_ice: bool = True
 ):
-    call, me = await authorized(db, s, cid, True)
+    call, me = await authorized(db, s, cid, lock=True, allow_closed=action != "accept")
     people = await seats(db, cid)
+    closed = terminal_state(call, me, people)
+    if closed and action != "accept":
+        # Concurrent timeouts, pagehide, and a remote hang-up may all race.
+        # Never broadcast twice or turn a departure into a group-wide hang-up.
+        result = await describe(db, call, s, people)
+        result["state"] = closed
+        return result
     if action != "end":
         check(me.state == "incoming")
     if action == "accept":

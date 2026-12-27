@@ -33,6 +33,7 @@ interface CallState extends MediaFlags {
 type Attempt = {
   ice?: Promise<RTCIceServer[]>;
   dialed?: CallInfo;
+  poll?: AbortController;
   leftNotice?: number;
   id?: string;
   user?: string;
@@ -88,6 +89,7 @@ function finish(message?: string, signal = true) {
   clearTimeout(attempt?.deadline);
   clearTimeout(attempt?.leftNotice);
   clearInterval(attempt?.sync);
+  attempt?.poll?.abort();
   attempt?.transport?.close();
   stop(state.local);
   update(initial);
@@ -97,10 +99,10 @@ function finish(message?: string, signal = true) {
   } else if (message) warn(message);
 }
 
-function timeout(attempt: Attempt, ms: number, message: string) {
+function timeout(attempt: Attempt, ms: number, message: string | (() => string)) {
   clearTimeout(attempt.deadline);
   attempt.deadline = window.setTimeout(() => {
-    if (attempt === current) finish(message);
+    if (attempt === current) finish(typeof message === 'string' ? message : message());
   }, ms);
 }
 
@@ -233,7 +235,7 @@ async function connect(attempt: Attempt, call: CallInfo) {
   session({ people });
   if (attempt.transport) { attempt.transport.updateRoster(call); return; }
   session({ status: 'connecting' });
-  timeout(attempt, 40000, 'Could not establish a media connection. Try another network or check the relay configuration.');
+  timeout(attempt, 40000, () => attempt.transport?.connectionProblem() ?? 'Could not reach the call server.');
   const servers = await attempt.ice;
   if (current !== attempt || attempt.transport || !read().local) return;
   attempt.transport = new CallTransport({ ...call, ice_servers: servers?.length ? servers : call.ice_servers }, read().local!, flags(), peers => {
@@ -247,7 +249,7 @@ async function connect(attempt: Attempt, call: CallInfo) {
       session({ status: 'reconnecting' });
       timeout(attempt, 35000, 'The connection was lost. Please call again.');
     }
-  });
+  }, api.callIce);
 }
 
 function monitor(attempt: Attempt) {
@@ -268,6 +270,12 @@ async function syncCall(id?: string, state?: string) {
     return;
   }
   if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
+  if (attempt?.poll) {
+    if (!id) return;
+    attempt.poll.abort();
+  }
+  const poll = new AbortController();
+  if (attempt) attempt.poll = poll;
   const seq = ++sequence;
   try {
     // The server has already committed acceptance. Open signaling while the
@@ -277,8 +285,12 @@ async function syncCall(id?: string, state?: string) {
     }
     const context = await ensureLiveContext();
     if (seq !== sequence || current !== attempt) return;
-    const call = attempt?.id ? await api.getCall(attempt.id) : await api.ringing();
+    const call = attempt?.id ? await api.getCall(attempt.id, poll.signal) : await api.ringing();
     if (seq !== sequence || current !== attempt || !isLiveSession() || !call) return;
+    if (['ended','left','rejected','missed','expired'].includes(call.state)) {
+      if (attempt) finish(call.state === 'rejected' ? 'Call declined.' : 'Call ended.', false);
+      return;
+    }
     if (!attempt) {
       const inbound: Attempt = { id: call.id, user: context.userId };
       current = inbound;
@@ -304,6 +316,8 @@ async function syncCall(id?: string, state?: string) {
     if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
       finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.', false);
     }
+  } finally {
+    if (attempt?.poll === poll) attempt.poll = undefined;
   }
 }
 
@@ -360,6 +374,8 @@ async function answer(audioOnly = false) {
   const incoming = read().session;
   if (!attempt?.id || incoming?.status !== 'incoming' || attempt.answering) return;
   attempt.answering = true;
+  attempt.poll?.abort();
+  attempt.poll = undefined;
   sequence++;
   session({ status: 'preparing' });
   try {

@@ -43,6 +43,7 @@ async def test_socket_denied():
 
 async def test_calls(group, monkeypatch):
     from unittest.mock import AsyncMock
+
     from app import calls
 
     relay = AsyncMock(return_value=[{"urls":"stun:example.test"}])
@@ -138,10 +139,11 @@ async def test_group_calls_busy_history_and_late_join(group):
         await send.put({"type":"websocket.receive","text":json.dumps(frame)})
         assert json.loads((await third())["text"]) == {"type":"media","data":"{}","peer":a.uid}
         assert (await a.post(path+"/end")).json()["state"] == "active"
-        assert (await a.get(path)).status_code==409
+        assert (await a.get(path)).json()["state"] == "left"
+        assert (await a.post(path+"/end")).json()["state"] == "left"
         assert (await b.get(path)).json()["state"]=="active"
         assert (await c.post(path+"/end")).json()["state"]=="ended"
-    assert (await b.get(path)).status_code==409
+    assert (await b.get(path)).json()["state"] == "ended"
     assert (await b.get(f"calls/history?family_id={fid}")).json()[0]["id"] == cid
     assert (await b.post("calls",json=body)).is_success
 
@@ -154,12 +156,74 @@ async def test_crossed_calls_and_decline(group):
         "kind":"direct","participant_ids":[a.uid,b.uid],"family_id":fid,
     })
     body={"mode":"voice","conversation_id":chat.json()["id"]}
-    result=await asyncio.gather(a.post("calls",json=body),b.post("calls",json=body))
-    assert sorted(r.status_code for r in result)==[200,409]
-    guest=b if result[0].is_success else a
-    incoming=(await guest.get("calls/live")).json()
-    path="calls/"+incoming["id"]
-    assert (await guest.post(path+"/reject")).json()["state"]=="rejected"
+    result = await asyncio.gather(a.post("calls", json=body), b.post("calls", json=body))
+    assert sorted(r.status_code for r in result) == [200, 409]
+    guest = b if result[0].is_success else a
+    incoming = (await guest.get("calls/live")).json()
+    path = "calls/" + incoming["id"]
+    assert (await guest.post(path + "/reject")).json()["state"] == "rejected"
     assert (await guest.get("calls/live")).json() is None
-    assert (await guest.post(path+"/accept")).status_code==409
-    assert (await a.post("calls",json=body)).is_success
+    assert (await guest.post(path + "/accept")).status_code == 409
+    assert (await a.post("calls", json=body)).is_success
+
+
+async def test_concurrent_end_and_late_status(group):
+    a, b, outside, fid = group
+    for user in (a, b, outside):
+        await register(user)
+    chat = (
+        await a.post(
+            "conversations",
+            json={
+                "kind": "direct",
+                "participant_ids": [a.uid, b.uid],
+                "family_id": fid,
+            },
+        )
+    ).json()
+    call = await a.post("calls", json={"mode": "video", "conversation_id": chat["id"]})
+    path = "calls/" + call.json()["id"]
+    assert (await b.post(path + "/accept")).is_success
+    responses = await asyncio.gather(a.post(path + "/end"), b.post(path + "/end"))
+    for response in [
+        *responses,
+        await b.post(path + "/end"),
+        await a.get(path + "?include_ice=false"),
+        await b.get(path),
+    ]:
+        assert response.status_code == 200
+        assert response.json()["state"] == "ended"
+        assert "ice_servers" not in response.json()
+    assert (await outside.get(path)).status_code == 404
+    assert (await outside.post(path + "/end")).status_code == 404
+    assert (await b.post(path + "/accept")).status_code == 409
+
+
+async def test_expired_peer_does_not_block_redial(group):
+    from datetime import timedelta
+    from uuid import UUID
+
+    from app.core import now, sessions
+    from app.models import CallSeat
+
+    a, b, _, fid = group
+    for user in (a, b):
+        await register(user)
+    chat = await a.post(
+        "conversations",
+        json={
+            "kind": "direct",
+            "participant_ids": [a.uid, b.uid],
+            "family_id": fid,
+        },
+    )
+    body = {"mode": "voice", "conversation_id": chat.json()["id"]}
+    cid = (await a.post("calls", json=body)).json()["id"]
+    path = "calls/" + cid
+    assert (await b.post(path + "/accept")).is_success
+    async with sessions.begin() as db:
+        seat = await db.get(CallSeat, (UUID(cid), UUID(b.uid)))
+        seat.expires = now() - timedelta(seconds=1)
+    assert (await a.get(path)).json()["state"] == "ended"
+    assert (await b.post(path + "/end")).json()["state"] == "ended"
+    assert (await a.post("calls", json=body)).is_success

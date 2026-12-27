@@ -17,6 +17,12 @@ The client requests /calls/ice while capturing local media. It passes include_ic
 
 ## Verification
 
+For a full local signaling test, set CHROMIUM_PATH to the installed Chromium executable, configure TEST_DATABASE_URL for a disposable migrated PostgreSQL database and install frontend dependencies. From backend run `python -m pytest tests/test_call_browser.py -s`. This runs two separate browser contexts through Uvicorn with simulated audio and generated video. It drops the first offer or answer, tests simultaneous hang-ups and suppresses one end event to exercise HTTP recovery.
+
+After a call closes, authorized status reads and repeated hang-ups return HTTP 200 with the final state and no relay credentials. A participant who departed an ongoing group gets `left`. Acceptance of an expired call and device ownership conflicts still return 409. A stalled setup retries signaling or ICE negotiation within the existing call deadline.
+
+For cross-network calls, check that the backend has CF_TURN_KEY_ID and CF_TURN_API_TOKEN configured together or a working coturn configuration. Check /api/v1/calls/ice from an authenticated device for a turn: or turns: URL. Never copy or log the returned credentials. A STUN-only response cannot provide a relay. Cloudflare credential failures log turn_credentials_unavailable. See the [Cloudflare TURN guide](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
+
 Run `python -m pytest -q` with a migrated disposable TEST_DATABASE_URL. Web Push tests intercept network delivery after payload encryption and signing. In frontend run `npm test`, `npm run build` and `npm run test:calls` with CHROMIUM_PATH set to a local Edge or Chrome executable. The browser test uses an in-memory signaling channel, synthetic tones and canvas frames. It measures time to receive media in both directions, excluding user permission time, hosted signaling and TURN.
 
 For staging, test two different devices and networks in both call directions, verify voice-only calls and camera upgrades, then end from either device. Check call history and the ended notice. With a signed-in recipient who opted into notifications, close the tab, send a message, and check that the generic notification opens the thread. Repeat after disabling alerts. No live push service or externally hosted call was exercised by the local suite.
