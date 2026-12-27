@@ -1,10 +1,12 @@
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -81,6 +83,9 @@ Auth = Annotated[Session, Depends(current)]
 
 class Exchange(Input):
     access_token: Annotated[str, Field(min_length=10, max_length=16000)]
+    publishable_key: str | None = Field(default=None, max_length=2048)
+    username: str | None = Field(default=None, max_length=24)
+    discoverable: bool = False
 
 
 class Profile(Input):
@@ -88,13 +93,58 @@ class Profile(Input):
     name: str
 
 
+class Account(Profile):
+    username: str | None
+    discoverable: bool
+    by_email: bool
+    email_ready: bool
+
+
+def account(user):
+    return Account(
+        id=user.id,
+        name=user.name,
+        username=user.username,
+        discoverable=user.discoverable,
+        by_email=user.by_email,
+        email_ready=bool(user.email_lookup),
+    )
+
+
+def username_ok(value):
+    return re.fullmatch(r"[a-z][a-z0-9._]{2,23}", value) is not None
+
+
+async def verified_address(body, uid):
+    # Only trust the provider's confirmed address, never user-editable metadata.
+    if not body.publishable_key or not issuer.startswith("https://"):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=4) as client:
+            response = await client.get(
+                issuer + "/user",
+                headers={
+                    "apikey": body.publishable_key,
+                    "Authorization": "Bearer " + body.access_token,
+                },
+            )
+            response.raise_for_status()
+            data = response.json()
+            if data.get("id") == str(uid) and data.get("email_confirmed_at") and data.get("email"):
+                return digest("email:" + data["email"].strip().lower())
+    except (httpx.HTTPError, ValueError, TypeError, UnicodeError):
+        pass
+    return None
+
+
 class Rename(Input):
     name: Label
 
 
 @router.post("/session/exchange")
-async def exchange(body: Exchange, db: DB, request: Request, response: Response) -> Profile:
+async def exchange(body: Exchange, db: DB, request: Request, response: Response) -> Account:
     uid, sid, expiry = await run_in_threadpool(verify, body.access_token)
+    email = await verified_address(body, uid)
     await db.execute(insert(User).values(id=uid).on_conflict_do_nothing())
     existing = await db.scalar(
         select(Session).where(Session.provider_session == sid).with_for_update()
@@ -131,12 +181,30 @@ async def exchange(body: Exchange, db: DB, request: Request, response: Response)
         samesite="lax",
         expires=expiry,
     )
-    return await db.get(User, uid)
+    user = await db.get(User, uid, with_for_update=True)
+    if email != user.email_lookup:
+        user.by_email = False
+        user.email_lookup = email
+    if user.username is None:
+        handle = (body.username or "").lower()
+        if username_ok(handle):
+            from sqlalchemy.exc import IntegrityError
+
+            try:
+                async with db.begin_nested():
+                    user.username = handle
+                    user.discoverable = body.discoverable
+                    await db.flush()
+            except IntegrityError:
+                await db.refresh(user)
+        if not user.username:
+            user.username = "home_" + secrets.token_hex(6)
+    return account(user)
 
 
 @router.get("/me")
-async def me(db: DB, s: Auth) -> Profile:
-    return await db.get(User, s.user_id)
+async def me(db: DB, s: Auth) -> Account:
+    return account(await db.get(User, s.user_id))
 
 
 @router.patch("/me")

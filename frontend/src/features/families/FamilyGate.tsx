@@ -1,18 +1,20 @@
+import { JoinPanel, Discovery } from './Invitations';
+import { pendingInvite, rememberInvite } from './inviteLink';
 import { useCallStore } from '@/features/calls/callStore';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { familyService } from '@/services/familyService';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Check, Copy, House, Mail, RefreshCw, Users } from 'lucide-react';
-import { apnaaApi, ensureLiveContext, selectFamily, type Profile } from '@/services/apnaaApi';
+import { ArrowRight, House, Users } from 'lucide-react';
+import { apnaaApi, ensureLiveContext, selectFamily, type Account, type Profile } from '@/services/apnaaApi';
 import { AuthScene } from '@/features/auth/AuthScene';
 import { SignOutButton } from '@/features/auth/SignOutButton';
 import { ThemeSwitch } from '@/components/navigation/FamilySidebar';
 import './familyGate.css';
 
-type Directory = { user: Profile; families: Profile[]; active?: Profile };
+type Directory = { user: Account; families: Profile[]; active?: Profile };
 type OpenFamily = (id: string) => void;
-const Home = createContext<(Directory & { active: Profile; openFamily: OpenFamily }) | null>(null);
+const Home = createContext<(Directory & { active: Profile; openFamily: OpenFamily; onSaved: (u: Account)=>void }) | null>(null);
 export const useFamilyHome = () => useContext(Home);
 
 export function FamilyGate({ children }: { children: ReactNode }) {
@@ -38,9 +40,9 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     return () => { disposed = true; window.removeEventListener('online', flush); };
   }, [directory, offline, queries]);
 
-  // The realtime endpoint requires a device bound to this session.
+  // Invitation updates are available before a first home or device exists.
   useEffect(() => {
-    if (!directory?.active) return;
+    if (!directory) return;
     let disposed = false;
     let ws: WebSocket | undefined;
     let timer: number;
@@ -52,7 +54,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     }
     async function connect() {
       try {
-        await ensureLiveContext();
+        if (directory?.active) await ensureLiveContext();
         if (disposed) return;
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
@@ -61,6 +63,11 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         ws.onmessage = event => {
           if (disposed) return;
           const msg = JSON.parse(event.data);
+          if (msg.type === 'invitations') {
+            for (const key of ['requests','invitations','manage','members']) {
+              void queries.invalidateQueries({ queryKey: [key] });
+            }
+          }
           if (msg.type === 'sync') {
             void queries.invalidateQueries({ queryKey: ['messages'] });
             void queries.invalidateQueries({ queryKey: ['conversations'] });
@@ -78,7 +85,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
       ws?.close();
       if (useCallStore.getState().session) useCallStore.getState().endCall();
     };
-  }, [directory, queries]);
+  }, [directory?.user.id, directory?.active, queries]);
 
   const [failed, setFailed] = useState(false);
 
@@ -96,7 +103,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         else localStorage.removeItem(key);
       } catch { /* The in-memory choice is sufficient for this tab. */ }
       selectFamily(user, active?.id ?? null);
-      queries.clear();
+      queries.removeQueries({ predicate: q => q.queryKey[0] !== 'requests' });
       setDirectory({ user, families, active });
     }
     load().catch(() => { if (!cancelled) setFailed(true); });
@@ -109,8 +116,36 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     request({ id });
   }
 
+  const [reviewed, setReviewed] = useState(false);
+  const [token, setToken] = useState(pendingInvite);
+  function dismiss() { setReviewed(true); rememberInvite(''); setToken(''); }
+  function onSaved(user: Account) { setDirectory(prev => prev && { ...prev, user }); }
+  const { data: statuses } = useQuery({
+    queryKey: ['requests', directory?.user.id], queryFn: apnaaApi.requests, enabled: !!directory,
+    refetchInterval: 30000,
+  });
+  useEffect(() => {
+    if (!directory || !statuses) return;
+    const key = 'apnaa:waiting:' + directory.user.id;
+    try {
+      const waiting = localStorage.getItem(key);
+      const result = statuses.find(item => item.id === waiting);
+      if (!result || result.state === 'pending') return;
+      localStorage.removeItem(key);
+      if (result.family_id) openFamily(result.family_id);
+    } catch { /* Users can also enter from the inbox. */ }
+  }, [directory, statuses]);
+
+  if (directory && token) return <main className="auth-layout">
+    <AuthScene room="together" />
+    <section className="auth-panel"><div className="auth-content">
+      <h1>Join a family</h1>
+      <JoinPanel user={directory.user} openFamily={openFamily} token={token} onDone={dismiss} />
+      <button className="auth-demo" onClick={dismiss}>Close invitation</button>
+    </div></section>
+  </main>;
   if (directory?.active) {
-    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, openFamily }}>
+    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, openFamily, onSaved }}>
       {children}
     </Home.Provider>;
   }
@@ -126,7 +161,9 @@ export function FamilyGate({ children }: { children: ReactNode }) {
           <p className="auth-description">You can switch homes anytime in Settings.</p>
           <div className="family-choices">{directory.families.map(f =>
             <button key={f.id} onClick={() => openFamily(f.id)}><House />{f.name}<ArrowRight /></button>)}</div>
-        </> : <Onboarding user={directory.user} openFamily={openFamily} /> : <>
+        </> : <><Onboarding joining={reviewed} user={directory.user} openFamily={openFamily} />
+          <details className="invite-ui"><summary>Username &amp; invitation preferences</summary>
+            <Discovery user={directory.user} onSaved={onSaved} /></details></> : <>
           <h1>Couldn’t load your homes</h1>
           <button className="auth-primary" onClick={() => openFamily(requested.id)}>Try again</button>
         </>}
@@ -135,9 +172,9 @@ export function FamilyGate({ children }: { children: ReactNode }) {
   </main>;
 }
 
-function Onboarding({ user, openFamily }: { user: Profile; openFamily: OpenFamily }) {
+export function Onboarding({ user, openFamily, additional, joining }: { user: Account; openFamily: OpenFamily; additional?: boolean; joining?: boolean }) {
   const [mode, setMode] = useState<'create' | 'join'>(() =>
-    new URLSearchParams(location.search).has('invite') ? 'join' : 'create');
+    joining || new URLSearchParams(location.search).has('invite') ? 'join' : 'create');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
@@ -149,13 +186,13 @@ function Onboarding({ user, openFamily }: { user: Profile; openFamily: OpenFamil
     catch { setError(true); setBusy(false); }
   }
   return <>
-    <h1>Welcome to Apnaa</h1>
+    {!additional && <><h1>Welcome to Apnaa</h1>
     <p className="auth-description">Start a family home or join the people who invited you.</p>
     <div className="family-options">
       <button disabled={busy} aria-pressed={mode === 'create'} onClick={() => setMode('create')}><House />Create a home</button>
       <button disabled={busy} aria-pressed={mode === 'join'} onClick={() => setMode('join')}><Users />Join a family</button>
-    </div>
-    {mode === 'create' ? <form onSubmit={e => { e.preventDefault(); void create(); }}>
+    </div></>}
+    {additional || mode === 'create' ? <form onSubmit={e => { e.preventDefault(); void create(); }}>
       <div className="auth-field">
         <label htmlFor="home-name">Family name</label>
         <div className="auth-input"><House size={18} /><input id="home-name" required maxLength={80}
@@ -165,47 +202,8 @@ function Onboarding({ user, openFamily }: { user: Profile; openFamily: OpenFamil
       <button type="submit" disabled={busy || !name.trim()} className="auth-primary">
         {busy ? 'Creating…' : 'Create family home'} <ArrowRight size={18} />
       </button>
-    </form> : <Inbox userId={user.id} openFamily={openFamily} />}
+    </form> : <JoinPanel user={user} openFamily={openFamily} />}
   </>;
-}
-
-export function Inbox({ userId, openFamily }: { userId: string; openFamily: OpenFamily }) {
-  const { data, isFetching, isError, refetch } = useQuery({
-    queryKey: ['invitations', userId], queryFn: apnaaApi.invitations, refetchInterval: 30000, retry: 1,
-  });
-  const [busy, setBusy] = useState('');
-  const [notice, setNotice] = useState('');
-  const [copy, setCopy] = useState('');
-  async function decide(id: string, decision: 'accept' | 'reject') {
-    if (busy) return;
-    setBusy(id);
-    setNotice('');
-    try {
-      const invitation = await apnaaApi.decideInvitation(id, decision);
-      if (decision === 'accept') return openFamily(invitation.family_id);
-    } catch { setNotice('Couldn’t update that invitation. It may have expired.'); }
-    await refetch();
-    setBusy('');
-  }
-  return <section className="family-inbox">
-    <strong>Your User ID</strong>
-    <p>Share this ID with the family owner to receive an invitation.</p>
-    <div><code>{userId}</code><button aria-label="Copy User ID" onClick={async () => {
-      try { await navigator.clipboard.writeText(userId); setCopy('Copied'); }
-      catch { setCopy('Select the ID to copy it manually.'); }
-    }}>{copy === 'Copied' ? <Check /> : <Copy />}</button></div>
-    <span role="status">{copy}</span>
-    <div><strong>Invitations</strong><button disabled={isFetching} onClick={() => void refetch()}>
-      <RefreshCw /> Refresh</button></div>
-    {isError ? <p role="alert">Couldn’t load invitations. Try refreshing.</p> :
-      !data ? <p>Checking invitations…</p> : !data.length && <p>No pending invitations yet.</p>}
-    {data?.map(inv => <div key={inv.id} className="family-invite">
-      <strong><Mail /> {inv.family_name || 'Family ' + inv.family_id.slice(0, 8)}</strong>
-      <button disabled={!!busy} onClick={() => void decide(inv.id, 'reject')}>Decline</button>
-      <button disabled={!!busy} onClick={() => void decide(inv.id, 'accept')}>Accept</button>
-    </div>)}
-    <p role="alert">{notice}</p>
-  </section>;
 }
 
 export function FamilySwitcher() {

@@ -5,11 +5,11 @@ from redis.exceptions import RedisError
 
 from .cache import get_redis
 
-limits = TTLCache(maxsize=10000, ttl=60)
+limits = TTLCache(maxsize=10000, ttl=900)
 
 
-def allowed(key, maximum):
-    bucket = (key, int(time.monotonic() // 60))
+def allowed(key, maximum, window_seconds=60):
+    bucket = (key, window_seconds, int(time.monotonic() // window_seconds))
     limits[bucket] = limits.get(bucket, 0) + 1
     return limits[bucket] <= maximum
 
@@ -28,4 +28,4 @@ async def check_rate(key, maximum: int, window_seconds: int = 60) -> bool:
             return int(count) <= maximum
         except (RedisError, OSError):
             pass
-    return allowed(key, maximum)
+    return allowed(key, maximum, window_seconds)

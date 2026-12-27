@@ -5,7 +5,6 @@ from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from .auth import authenticate, cookie
 from .core import cfg, check, now, sessions
-from .devices import bound
 from .models import Participant
 from .rate import check_rate
 
@@ -32,7 +31,6 @@ async def stream(ws: WebSocket):
         )
         async with sessions() as db:
             s = await authenticate(db, raw)
-            bound(s)
             uid = s.user_id
             expires = s.expires
     except HTTPException:
@@ -61,8 +59,8 @@ async def stream(ws: WebSocket):
             pending = asyncio.create_task(q.get())
             tasks = {incoming, pending}
             async with sessions() as db:
-                await authenticate(db, raw)
-                if cid and not await db.get(Participant, (cid, uid)):
+                live = await authenticate(db, raw)
+                if cid and (not live.device_id or not await db.get(Participant, (cid, uid))):
                     continue
             await asyncio.wait_for(ws.send_json(event), 5)
     except HTTPException:

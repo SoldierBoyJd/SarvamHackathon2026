@@ -1,3 +1,4 @@
+import { pendingInvite } from '@/features/families/inviteLink';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -62,6 +63,9 @@ function AuthForm({ page }: { page: Page }) {
   const navigate = useNavigate();
   const [pending, setPending] = useState<'form' | 'google' | null>(null);
   const [failure, setFailure] = useState('');
+  const [suggestion, suggest] = useState('');
+  const [username, edit] = useState<string>();
+  const [suffix] = useState(() => String(Math.floor(100 + Math.random() * 900)));
   const signup = page === 'signup';
   const login = page === 'login';
   const reset = page === 'reset-password';
@@ -93,7 +97,7 @@ function AuthForm({ page }: { page: Page }) {
       if (login) {
         await client.signIn(email, password);
       } else if (signup) {
-        if (await client.signUp(email, password, name)) {
+        if (await client.signUp(email, password, name, String(data.get('handle')), data.has('discoverable'))) {
           navigate('/check-email', { state: { ...next, purpose: 'signup' } });
         }
       } else if (reset) {
@@ -135,13 +139,27 @@ function AuthForm({ page }: { page: Page }) {
         to={state?.purpose === 'reset' ? '/forgot-password' : '/signup'} state={next}>try again</Link>.</p>}
     </> : <>
       <p className="auth-description">{description}</p>
+      {pendingInvite() && <p>Sign in or create an account to review your family invitation.</p>}
       {login && state?.changed && <p className="auth-success" role="status"><Check size={18}/> Password updated. Sign in with your new password.</p>}
       <form onSubmit={submit} onChange={() => { if (failure) setFailure(''); if (error) clearError(); }}>
         {signup && <div className="auth-field">
           <label htmlFor="fullName">Full name</label>
           <div className="auth-input"><UserRound size={18} />
-            <input id="fullName" name="fullName" autoComplete="name" placeholder="Your name" maxLength={80} required />
+            <input id="fullName" name="fullName" onChange={e => {
+              const stem = e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^[^a-z]+|[.]+$/g, '');
+              suggest((stem.slice(0, 19) || 'home') + suffix);
+            }} autoComplete="name"  placeholder="Your name" maxLength={80} required />
           </div>
+        </div>}
+        {signup && <div className="auth-field">
+          <label htmlFor="handle">Apnaa username</label>
+          <div className="auth-input">@<input id="handle" name="handle" required maxLength={24}
+            pattern="[a-z][a-z0-9._]{2,23}" autoCapitalize="none" autoComplete="off"
+            title="Start with a letter. Use 3 to 24 letters, digits, dots or underscores."
+            value={username ?? suggestion} placeholder="your.name"
+            onChange={e => edit(e.target.value.toLowerCase().replace(/^@/, ''))} /></div>
+          <small>If taken, we’ll assign a unique username you can change in Settings.</small>
+          <label className="mt-2"><input type="checkbox" name="discoverable" /> Allow invites by exact username</label>
         </div>}
         {!reset && <div className="auth-field">
           <label htmlFor="email">Email address</label>

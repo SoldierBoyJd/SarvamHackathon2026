@@ -28,9 +28,23 @@ export interface ServerMessage extends Envelope {
 }
 
 export interface Profile { id: string; name: string }
+export interface Account extends Profile {
+  username: string | null; discoverable: boolean; by_email: boolean; email_ready: boolean;
+}
+export interface Pass { id: string; reusable: boolean; expires: string; code: string; token: string }
+export interface Preview { id: string; family_name: string; inviter: string; proof: string; expires: string }
+export interface RequestStatus {
+  id: string; state: 'pending' | 'approved' | 'declined' | 'closed'; family_id: string | null; family_name: string;
+}
+interface Sent { id: string; expires: string; created: string }
+interface Management {
+  requests: { id: string; name: string; username: string | null; relationship: string }[];
+  links: (Sent & { reusable: boolean })[];
+  direct: Sent[];
+}
 interface UploadGrant { id: string; url: string; headers: Record<string, string> }
 interface UploadProgress { id: string; encrypted: Blob; parts: string[]; current?: string }
-export interface Member extends Profile { role: 'owner' | 'administrator' | 'member' }
+export interface Member extends Profile { relationship?: string; role: 'owner' | 'administrator' | 'member' }
 export interface Chat {
   id: string;
   family_id: string;
@@ -145,15 +159,28 @@ async function request<T>(
 }
 
 export const apnaaApi = {
-  exchange: (accessToken: string) => request<Profile>('auth/session/exchange', { access_token: accessToken }),
-  me: () => request<Profile>('auth/me'),
+  exchange: (accessToken: string, username?: string, discoverable = false) =>
+    request<Account>('auth/session/exchange', { access_token: accessToken, username, discoverable,
+      publishable_key: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY }),
+  me: () => request<Account>('auth/me'),
+  identity: (username: string, discoverable: boolean, by_email: boolean) =>
+    request<Account>('sharing/identity', { username, discoverable, by_email }, 'PATCH'),
+  cancelEmail: (id: string, address: string) => request<boolean>('sharing/homes/' + id + '/cancel-email', { address }),
+  invite: (id: string, address: string) => request<boolean>('sharing/homes/' + id + '/direct', { address }),
+  issue: (id: string, reusable: boolean, replace?: string) => request<Pass>('sharing/homes/' + id + '/links', { reusable, replace }),
+  preview: (secret: string) => request<Preview>('sharing/preview', { secret }),
+  apply: (preview: Preview, relationship: string) =>
+    request<{id: string}>('sharing/links/' + preview.id + '/request', { proof: preview.proof, relationship }),
+  requests: () => request<RequestStatus[]>('sharing/requests'),
+  manage: (id: string) => request<Management>('sharing/homes/' + id + '/manage'),
+  revoke: (id: string) => request<boolean>('sharing/links/' + id + '/revoke', {}),
+  decide: (id: string, choice: 'approve' | 'decline') =>
+    request<boolean>('sharing/requests/' + id + '/' + choice, {}),
   rename: (name: string) => request<Profile>('auth/me', { name }, 'PATCH'),
   logout: () => request<boolean>('auth/logout', {}),
   families: () => allPages<Profile>('families'),
   createFamily: (name: string) => request<Profile>('families', { name }),
   members: (id: string) => request<Member[]>('families/' + encodeURIComponent(id) + '/members'),
-  inviteMember: (familyId: string, recipient: string) =>
-    request<InvitationRecord>(`families/${encodeURIComponent(familyId)}/invitations`, { recipient }),
   invitations: () => allPages<InvitationRecord & { family_name?: string }>('invitations'),
   decideInvitation: (invitationId: string, decision: 'accept' | 'reject' | 'revoke') =>
     request<InvitationRecord>(`invitations/${encodeURIComponent(invitationId)}/${decision}`, {}),

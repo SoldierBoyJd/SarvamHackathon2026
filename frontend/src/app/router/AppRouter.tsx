@@ -1,3 +1,4 @@
+import { parseInvite, rememberInvite } from '@/features/families/inviteLink';
 import { FamilyGate } from '@/features/families/FamilyGate';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -134,6 +135,16 @@ function SceneRoutes() {
   );
 }
 
+function CaptureInvitation() {
+  const { pathname, hash } = useLocation();
+  const [ready, setReady] = React.useState(false);
+  React.useEffect(() => {
+    rememberInvite(parseInvite(location.origin + pathname + hash, location.origin));
+    setReady(true);
+  }, [pathname, hash]);
+  return ready ? <Navigate replace to="/family?invite=1" /> : null;
+}
+
 function SessionRoutes() {
   const { session } = useAuth();
   const { pathname, search, hash, state } = useLocation();
@@ -148,6 +159,7 @@ function SessionRoutes() {
     /^\/(?:conversations|calls|memories|activities|together|family|ai-companion|settings)?(?:[?#]|$)/.test(from) ? from : '/';
   const rooms = session.kind === 'member' ? <FamilyGate><SceneRoutes /></FamilyGate> : <SceneRoutes />;
   return <Routes>
+    <Route path="/join/:token?" element={<CaptureInvitation />} />
     {(['login', 'signup', 'forgot-password', 'check-email', 'reset-password'] as const).map(page =>
       <Route key={page} path={'/' + page} element={session.kind === 'member'
         ? <Navigate to={destination} replace /> : <AuthPage page={page} destination={destination} />} />)}

@@ -19,6 +19,10 @@ from .core import Base, Record
 class User(Record):
     __tablename__ = "users"
     name: Mapped[str] = col(default="")
+    username: Mapped[str | None] = col(unique=True)
+    discoverable: Mapped[bool] = col(default=False)
+    email_lookup: Mapped[str | None] = col(index=True)
+    by_email: Mapped[bool] = col(default=False)
 
 
 class Session(Record):
@@ -43,6 +47,7 @@ class Member(Base):
     family_id: Mapped[UUID] = col(FK("families.id"), primary_key=True)
     user_id: Mapped[UUID] = col(FK("users.id"), primary_key=True, index=True)
     role: Mapped[str]
+    relationship: Mapped[str | None]
     __table_args__ = (
         CheckConstraint("role IN ('owner','administrator','member')"),
         Index("one_owner", "family_id", unique=True, postgresql_where=text("role='owner'")),
@@ -50,12 +55,33 @@ class Member(Base):
 
 
 class Invite(Record):
+    address_hash: Mapped[str | None]
     __tablename__ = "invitations"
     family_id: Mapped[UUID] = col(FK("families.id"), index=True)
     recipient: Mapped[UUID] = col(FK("users.id"), index=True)
     issuer: Mapped[UUID] = col(FK("users.id"))
     state: Mapped[str] = col(default="pending")
     expires: Mapped[datetime]
+
+
+class HomeLink(Record):
+    __tablename__ = "home_links"
+    family_id: Mapped[UUID] = col(FK("families.id"), index=True)
+    issuer: Mapped[UUID] = col(FK("users.id"))
+    code_hash: Mapped[str | None] = col(unique=True)
+    token_hash: Mapped[str] = col(unique=True)
+    reusable: Mapped[bool]
+    expires: Mapped[datetime] = col(index=True)
+    state: Mapped[str] = col(default="active")
+
+
+class JoinRequest(Record):
+    __tablename__ = "join_requests"
+    link_id: Mapped[UUID] = col(FK("home_links.id"), index=True)
+    applicant: Mapped[UUID] = col(FK("users.id"), index=True)
+    relationship: Mapped[str]
+    state: Mapped[str] = col(default="pending")
+    __table_args__ = (UniqueConstraint("link_id", "applicant"),)
 
 
 class Audit(Record):

@@ -48,7 +48,10 @@ export function createApnaaAuth(
       }
       // A recovery token never creates an app session, even on refresh.
       if (recovering) return;
-      const user = await apnaaApi.exchange(session.access_token);
+      const meta = session.user.user_metadata;
+      const user = await apnaaApi.exchange(session.access_token,
+        typeof meta.apnaa_username === 'string' ? meta.apnaa_username.slice(0, 24) : undefined,
+        meta.apnaa_discoverable === true);
       const fullName = session.user.user_metadata.full_name;
       const name = typeof fullName === 'string' ? fullName.trim().slice(0, 80) : '';
       if (!user.name && name) await apnaaApi.rename(name).catch(() => undefined);
@@ -67,9 +70,9 @@ export function createApnaaAuth(
   }
 
   return {
-    async signUp(email: string, password: string, fullName: string) {
+    async signUp(email: string, password: string, fullName: string, username: string, discoverable: boolean) {
       const { data, error } = await auth.signUp({
-        email, password, options: { emailRedirectTo: redirectTo, data: { full_name: fullName } },
+        email, password, options: { emailRedirectTo: redirectTo, data: { full_name: fullName, apnaa_username: username, apnaa_discoverable: discoverable } },
       });
       if (error) throw error;
       await pending;

@@ -8,7 +8,7 @@ from sqlalchemy import select, update
 from .auth import Auth, Profile, Rename
 from .cache import cache_delete, cache_get, cache_set
 from .core import DB, Input, check, now
-from .models import Audit, Family, Invite, Member, User
+from .models import Audit, Family, HomeLink, Invite, JoinRequest, Member, User
 
 router = APIRouter()
 Role = Literal["owner", "administrator", "member"]
@@ -18,6 +18,7 @@ PageOffset = Annotated[int, Query(ge=0)]
 
 class Membership(Profile):
     role: Role
+    relationship: str | None
 
 
 class Target(Input):
@@ -64,9 +65,7 @@ async def create(body: Rename, db: DB, s: Auth) -> Profile:
 
 
 @router.get("/families")
-async def families(
-    db: DB, s: Auth, limit: PageLimit = 50, offset: PageOffset = 0
-) -> list[Profile]:
+async def families(db: DB, s: Auth, limit: PageLimit = 50, offset: PageOffset = 0) -> list[Profile]:
     return (
         await db.scalars(
             select(Family)
@@ -105,7 +104,7 @@ async def members(
     await permit(db, fid, s.user_id)
     return (
         await db.execute(
-            select(User.id, User.name, Member.role)
+            select(User.id, User.name, Member.role, Member.relationship)
             .join(Member)
             .where(Member.family_id == fid)
             .order_by(User.id)
@@ -120,11 +119,15 @@ async def invite(fid: UUID, body: Target, db: DB, s: Auth) -> Invitation:
     await permit(db, fid, s.user_id, "administrator", True)
     check(not await db.get(Member, (fid, body.recipient)), 409, "already_joined")
     invitation = Invite(
-        family_id=fid, recipient=body.recipient, issuer=s.user_id, expires=now() + timedelta(days=2)
+        family_id=fid,
+        recipient=body.recipient,
+        issuer=s.user_id,
+        expires=now() + timedelta(hours=24),
     )
     db.add(invitation)
     await db.flush()
     db.add(Audit(actor=s.user_id, action="invite", target=invitation.id))
+    db.info.setdefault("home_updates", set()).add(body.recipient)
     return invitation
 
 
@@ -135,13 +138,15 @@ async def inbox(
     return (
         await db.execute(
             select(
-                Invite.id, Invite.family_id, Invite.recipient, Invite.state,
-                Invite.expires, Family.name.label("family_name"),
+                Invite.id,
+                Invite.family_id,
+                Invite.recipient,
+                Invite.state,
+                Invite.expires,
+                Family.name.label("family_name"),
             )
             .join(Family, Family.id == Invite.family_id)
-            .where(
-                Invite.recipient == s.user_id, Invite.state == "pending", Invite.expires > now()
-            )
+            .where(Invite.recipient == s.user_id, Invite.state == "pending", Invite.expires > now())
             .order_by(Invite.created_at.desc(), Invite.id)
             .offset(offset)
             .limit(limit)
@@ -164,14 +169,30 @@ async def decide(
     check(i.state == "pending" and i.expires > now(), 409, "closed")
     if decision == "accept":
         await permit(db, fid, i.issuer, "administrator")
+        check(not await db.get(Member, (fid, s.user_id)), 409, "already_joined")
         db.add(Member(family_id=fid, user_id=s.user_id, role="member"))
         await cancel(db, fid, s.user_id)
     i.state = decision
+    db.info.setdefault("home_updates", set()).update([i.issuer, i.recipient])
     db.add(Audit(actor=s.user_id, action=decision, target=i.id))
     return i
 
 
 async def cancel(db, fid, uid):
+    await db.execute(
+        update(HomeLink)
+        .where(HomeLink.family_id == fid, HomeLink.issuer == uid, HomeLink.state == "active")
+        .values(state="revoked", code_hash=None)
+    )
+    await db.execute(
+        update(JoinRequest)
+        .where(
+            JoinRequest.applicant == uid,
+            JoinRequest.state == "pending",
+            JoinRequest.link_id.in_(select(HomeLink.id).where(HomeLink.family_id == fid)),
+        )
+        .values(state="closed")
+    )
     await db.execute(
         update(Invite)
         .where(

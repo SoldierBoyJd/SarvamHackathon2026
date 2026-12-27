@@ -1,3 +1,4 @@
+import { Discovery } from '@/features/families/Invitations';
 import { apnaaApi } from '@/services/apnaaApi';
 import { FamilySwitcher, useFamilyHome } from '@/features/families/FamilyGate';
 import { useAuth } from '@/features/auth/AuthProvider';
@@ -60,6 +61,8 @@ export const SettingsPage: React.FC = () => {
           <SignOutButton className="glass-link" />
         </section>
         <FamilySwitcher />
+        {home && <details className="invite-ui"><summary>Username &amp; invitation preferences</summary>
+          <Discovery user={home.user} onSaved={home.onSaved} /></details>}
         {/* 3D World & Motion Comfort */}
         <section data-room-action="motion" tabIndex={-1} className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
           <div className="flex items-center justify-between gap-2">

@@ -85,7 +85,7 @@ export const familyService = {
         id: m.id,
         name: displayName,
         preferredName: displayName.split(' ')[0] || displayName,
-        relationshipLabel: m.role === 'owner' ? 'Family Owner' : m.role === 'administrator' ? 'Administrator' : 'Family Member',
+        relationshipLabel: m.relationship || (m.role === 'owner' ? 'Family Owner' : m.role === 'administrator' ? 'Administrator' : 'Family Member'),
         role: m.role === 'owner' || m.role === 'administrator' ? 'guardian' : 'member',
         city: 'Private Home',
         country: '',
