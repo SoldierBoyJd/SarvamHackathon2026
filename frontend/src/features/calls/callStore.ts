@@ -7,7 +7,7 @@ type Mode = 'voice' | 'video';
 type Session = {
   id: string;
   mode: Mode;
-  status: 'preparing'|'incoming'|'outgoing'|'connecting'|'active'|'reconnecting';
+  status: 'preparing' | 'incoming' | 'outgoing' | 'connecting' | 'active' | 'reconnecting';
   title: string;
   people: CallInfo['people'];
   startedAt?: number;
@@ -16,21 +16,20 @@ type Session = {
 interface CallState extends MediaFlags {
   session: Session | null;
   local: MediaStream | null;
-  peers: Record<string,Remote>;
+  peers: Record<string, Remote>;
   isMinimized: boolean;
   switching: boolean;
   notice: string;
-  startOutgoingCall: (mode:Mode,title:string,memberIds:string[],conversation?:string) => void;
-  handleCallEvent: (id?:string,state?:string) => Promise<void>;
-  acceptIncomingCall: (audioOnly?:boolean) => void;
+  startOutgoingCall: (mode: Mode, title: string, memberIds: string[], conversation?: string) => void;
+  handleCallEvent: (id?: string, state?: string) => Promise<void>;
+  acceptIncomingCall: (audioOnly?: boolean) => void;
   endCall: () => void;
   toggleMute: () => void;
   toggleCamera: () => void;
-  switchDevice: (kind:'video'|'audio', deviceId?:string) => void;
+  switchDevice: (kind: 'video' | 'audio', deviceId?: string) => void;
   shareScreen: () => void;
   toggleMinimize: () => void;
 }
-
 type Attempt = {
   id?: string;
   user?: string;
@@ -44,21 +43,21 @@ type Attempt = {
 let current: Attempt | undefined;
 let sequence = 0;
 const initial = {
-  session:null, local:null, peers:{}, isMinimized:false, switching:false,
-  muted:false, video:false, sharing:false, notice:'',
+  session: null, local: null, peers: {}, isMinimized: false, switching: false,
+  muted: false, video: false, sharing: false, notice: '',
 };
 const read = () => useCallStore.getState();
-const update = (patch:Partial<CallState>) => useCallStore.setState(patch);
-const session = (patch:Partial<Session>) => {
+const update = (patch: Partial<CallState>) => useCallStore.setState(patch);
+const session = (patch: Partial<Session>) => {
   const previous = read().session;
-  if (previous) update({session:{...previous,...patch}});
+  if (previous) update({ session: { ...previous, ...patch } });
 };
-const warn = (message:string) => useToastStore.getState().pushToast(message,'warning');
-const stop = (stream?:MediaStream|null) => stream?.getTracks().forEach(track => track.stop());
-const audio = { echoCancellation:true, noiseSuppression:true, autoGainControl:true };
-const camera = {width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24,max:30},facingMode:{ideal:'user'}};
+const warn = (message: string) => useToastStore.getState().pushToast(message, 'warning');
+const stop = (stream?: MediaStream | null) => stream?.getTracks().forEach(track => track.stop());
+const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+const camera = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 }, facingMode: { ideal: 'user' } };
 
-function explain(error:unknown) {
+function explain(error: unknown) {
   if (error instanceof ApiError) {
     if (error.message === 'busy') return 'Already on another call. Try again shortly.';
     if (error.message === 'call_size') return 'Select up to five relatives on the Calls page.';
@@ -74,11 +73,11 @@ function explain(error:unknown) {
   return 'Could not connect. Check your network and try again.';
 }
 
-function sendEnd(id:string, action:'reject'|'end') {
-  void api.transitionCall(id,action).catch(() => undefined);
+function sendEnd(id: string, action: 'reject' | 'end') {
+  void api.transitionCall(id, action).catch(() => undefined);
 }
 
-function finish(message?:string, signal=true) {
+function finish(message?: string, signal = true) {
   const attempt = current;
   const state = read();
   current = undefined;
@@ -88,151 +87,162 @@ function finish(message?:string, signal=true) {
   attempt?.transport?.close();
   stop(state.local);
   update(initial);
-  if (signal && attempt?.id) sendEnd(attempt.id,state.session?.status === 'incoming' ? 'reject' : 'end');
+  if (signal && attempt?.id) sendEnd(attempt.id, state.session?.status === 'incoming' ? 'reject' : 'end');
   if (message) warn(message);
 }
 
-function timeout(attempt:Attempt, ms:number, message:string) {
+function timeout(attempt: Attempt, ms: number, message: string) {
   clearTimeout(attempt.deadline);
   attempt.deadline = window.setTimeout(() => {
     if (attempt === current) finish(message);
-  },ms);
+  }, ms);
 }
 
-function flags():MediaFlags {
-  const {muted,video,sharing} = read();
-  return {muted,video,sharing};
+function flags(): MediaFlags {
+  const { muted, video, sharing } = read();
+  return { muted, video, sharing };
 }
 
-function watchTrack(attempt:Attempt, track:MediaStreamTrack) {
+function watchTrack(attempt: Attempt, track: MediaStreamTrack) {
   track.onended = () => {
     if (attempt !== current || !read().local?.getTracks().includes(track)) return;
     if (track.kind === 'video') {
       const restore = read().sharing && attempt.restoreCamera;
-      void replace(attempt,'video',null,false).then(() => {
+      void replace(attempt, 'video', null, false).then(() => {
         if (restore && current === attempt) read().switchDevice('video');
       });
     } else {
-      update({muted:true,notice:'Microphone disconnected. Select a microphone or tap Unmute to retry.'});
+      update({ muted: true, notice: 'Microphone disconnected. Select a microphone or tap Unmute to retry.' });
       attempt.transport?.broadcast(flags());
     }
   };
 }
 
-async function capture(attempt:Attempt, video:boolean, group:boolean) {
+async function capture(attempt: Attempt, video: boolean, group: boolean) {
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
     finish('Calling requires HTTPS and a browser with microphone access.');
     return false;
   }
   let stream: MediaStream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({audio,video:video && (group ?
-      {...camera,width:{ideal:640},height:{ideal:360},frameRate:{ideal:20}} : camera)});
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio, video: video && (group ?
+        { ...camera, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20 } } : camera)
+    });
   } catch (error) {
     if (!video || attempt !== current) throw error;
-    stream = await navigator.mediaDevices.getUserMedia({audio});
-    if (attempt === current) update({notice:'Camera unavailable. Continuing with voice. Tap Camera to retry.'});
+    stream = await navigator.mediaDevices.getUserMedia({ audio });
+    if (attempt === current) update({ notice: 'Camera unavailable. Continuing with voice. Tap Camera to retry.' });
   }
   if (attempt !== current) { stop(stream); return false; }
-  stream.getTracks().forEach(t => watchTrack(attempt,t));
+  stream.getTracks().forEach(t => watchTrack(attempt, t));
   for (const t of stream.getAudioTracks()) t.enabled = !read().muted;
-  update({local:stream,video:stream.getVideoTracks().length > 0});
+  update({ local: stream, video: stream.getVideoTracks().length > 0 });
   return true;
 }
 
-async function replace(attempt:Attempt, kind:'audio'|'video', next:MediaStreamTrack|null, sharing:boolean) {
+async function replace(attempt: Attempt, kind: 'audio' | 'video', next: MediaStreamTrack | null, sharing: boolean) {
   if (attempt !== current) { next?.stop(); return; }
   const tracks = read().local?.getTracks() ?? [];
   const retained = tracks.filter(t => t.kind !== kind);
   if (next) {
     if (kind === 'audio') next.enabled = !read().muted;
-    watchTrack(attempt,next);
+    watchTrack(attempt, next);
     retained.push(next);
   }
   const local = new MediaStream(retained);
   tracks.filter(t => t.kind === kind).forEach(t => t.stop());
-  update({local,...(kind === 'video' ? {sharing,video:!!next} : {})});
-  await attempt.transport?.replace(kind,next,local);
+  update({ local, ...(kind === 'video' ? { sharing, video: !!next } : {}) });
+  await attempt.transport?.replace(kind, next, local);
   if (attempt === current) attempt.transport?.broadcast(flags());
 }
 
-async function changeSource(kind:'audio'|'video'|'screen',deviceId?:string) {
+async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: string) {
   const attempt = current;
   const state = read();
   if (!attempt || !state.local || state.switching) return;
-  update({switching:true,notice:''});
+  update({ switching: true, notice: '' });
   try {
     if (kind === 'screen') {
       if (state.sharing) {
-        await replace(attempt,'video',null,false);
+        await replace(attempt, 'video', null, false);
         if (!attempt.restoreCamera || attempt !== current) return;
         kind = 'video';
       } else {
-        const screen = await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+        const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
         attempt.restoreCamera = state.video;
-        await replace(attempt,'video',screen.getVideoTracks()[0],true);
+        await replace(attempt, 'video', screen.getVideoTracks()[0], true);
         return;
       }
     }
+    // 'video' toggles: if already on and no specific device requested, turn it off.
+    if (kind === 'video' && state.video && !deviceId) {
+      await replace(attempt, 'video', null, false);
+      return;
+    }
     const old = state.local.getVideoTracks()[0];
     const facing = old?.getSettings().facingMode === 'user' ? 'environment' : 'user';
-    const exact = deviceId ? {deviceId:{exact:deviceId}} : {};
-    const constraints = kind === 'video' ? {video:{...camera,...exact,
-      ...(old && !deviceId ? {facingMode:{ideal:facing}} : {})}} : {audio:{...audio,...exact}};
-    let source:MediaStream;
+    const exact = deviceId ? { deviceId: { exact: deviceId } } : {};
+    const constraints = kind === 'video' ? {
+      video: {
+        ...camera, ...exact,
+        ...(old && !deviceId ? { facingMode: { ideal: facing } } : {})
+      }
+    } : { audio: { ...audio, ...exact } };
+    let source: MediaStream;
     try { source = await navigator.mediaDevices.getUserMedia(constraints); }
     catch (error) {
       // Some mobile cameras require the previous lens to be released first.
       if (attempt !== current || kind !== 'video' || !old || state.sharing ||
-          !(error instanceof DOMException && error.name === 'NotReadableError')) throw error;
-      await replace(attempt,'video',null,false);
+        !(error instanceof DOMException && error.name === 'NotReadableError')) throw error;
+      await replace(attempt, 'video', null, false);
       if (attempt !== current) return;
       source = await navigator.mediaDevices.getUserMedia(constraints);
     }
-    await replace(attempt,kind,source.getTracks()[0],false);
+    await replace(attempt, kind, source.getTracks()[0], false);
   } catch (error) {
     if (attempt === current && !(kind === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError')) {
-      update({notice:explain(error)});
+      update({ notice: explain(error) });
     }
-  } finally { if (attempt === current) update({switching:false}); }
+  } finally { if (attempt === current) update({ switching: false }); }
 }
 
-function connect(attempt:Attempt, call:CallInfo) {
+function connect(attempt: Attempt, call: CallInfo) {
   if (current !== attempt || !read().local) return;
   const people = call.people.filter(p => p.id !== attempt.user);
-  session({people});
+  session({ people });
   if (attempt.transport) { attempt.transport.updateRoster(call); return; }
-  session({status:'connecting'});
-  timeout(attempt,40000,'Could not establish a media connection. Try another network or check the relay configuration.');
+  session({ status: 'connecting' });
+  timeout(attempt, 40000, 'Could not establish a media connection. Try another network or check the relay configuration.');
   attempt.transport = new CallTransport(call, read().local!, flags(), peers => {
     if (attempt !== current) return;
-    update({peers});
+    update({ peers });
     const status = read().session;
     if (Object.values(peers).some(p => p.connected)) {
       clearTimeout(attempt.deadline);
-      session({status:'active',startedAt:status?.startedAt ?? Date.now()});
+      session({ status: 'active', startedAt: status?.startedAt ?? Date.now() });
     } else if (status?.status === 'active') {
-      session({status:'reconnecting'});
-      timeout(attempt,35000,'The connection was lost. Please call again.');
+      session({ status: 'reconnecting' });
+      timeout(attempt, 35000, 'The connection was lost. Please call again.');
     }
   });
 }
 
-function monitor(attempt:Attempt) {
+function monitor(attempt: Attempt) {
   attempt.lastSync = Date.now();
   attempt.sync = window.setInterval(() => {
     if (attempt !== current) return;
     if (Date.now() - (attempt.lastSync ?? 0) > 55000) { finish('Lost contact with the call server.'); return; }
     void syncCall();
-  },7000);
+  }, 7000);
 }
 
-async function syncCall(id?:string, state?:string) {
+async function syncCall(id?: string, state?: string) {
   if (!isLiveSession()) return;
   const attempt = current;
   if (attempt && (!attempt.id || (id && attempt.id !== id))) return;
   if (attempt && (state === 'ended' || state === 'rejected')) {
-    finish(state === 'rejected' ? 'Call declined.' : 'Call ended.',false);
+    finish(state === 'rejected' ? 'Call declined.' : 'Call ended.', false);
     return;
   }
   if (attempt?.answering || (!attempt && id && state !== 'incoming')) return;
@@ -243,40 +253,44 @@ async function syncCall(id?:string, state?:string) {
     const call = attempt?.id ? await api.getCall(attempt.id) : await api.ringing();
     if (seq !== sequence || current !== attempt || !isLiveSession() || !call) return;
     if (!attempt) {
-      const inbound:Attempt = {id:call.id,user:context.userId};
+      const inbound: Attempt = { id: call.id, user: context.userId };
       current = inbound;
       const people = call.people.filter(p => p.id !== context.userId);
       const caller = people.find(p => p.id === call.caller)?.name || 'Family member';
-      update({...initial,session:{id:call.id,mode:call.mode,status:'incoming',people,
-        title:people.length > 1 ? caller + ' · Group call' : caller}});
-      timeout(inbound,60000,'Missed call from ' + caller);
+      update({
+        ...initial, session: {
+          id: call.id, mode: call.mode, status: 'incoming', people,
+          title: people.length > 1 ? caller + ' · Group call' : caller
+        }
+      });
+      timeout(inbound, 60000, 'Missed call from ' + caller);
       monitor(inbound);
     } else {
       attempt.lastSync = Date.now();
       if (call.state === 'active' && !attempt.answering) {
-        if (read().session?.status === 'incoming') finish('Answered on another device.',false);
-        else connect(attempt,call);
+        if (read().session?.status === 'incoming') finish('Answered on another device.', false);
+        else connect(attempt, call);
       }
     }
   } catch (error) {
     if (seq !== sequence || current !== attempt || !attempt) return;
-    if (error instanceof ApiError && [401,403,404,409].includes(error.status)) {
-      finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.',false);
+    if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
+      finish(error.message === 'answered_elsewhere' ? 'Answered elsewhere.' : 'Call ended.', false);
     }
   }
 }
 
-async function dial(mode:Mode,title:string,ids:string[],conversation?:string) {
-  if (current) { update({isMinimized:false}); return; }
-  const attempt:Attempt = {};
+async function dial(mode: Mode, title: string, ids: string[], conversation?: string) {
+  if (current) { update({ isMinimized: false }); return; }
+  const attempt: Attempt = {};
   current = attempt;
   const demo = !isLiveSession();
-  update({...initial,session:{id:'',title,mode,status:demo?'outgoing':'preparing',people:[],demo}});
+  update({ ...initial, session: { id: '', title, mode, status: demo ? 'outgoing' : 'preparing', people: [], demo } });
   if (demo) {
     attempt.deadline = window.setTimeout(() => {
-      if (current === attempt) session({status:'active',startedAt:Date.now()});
-    },1800);
-    update({video:mode === 'video'});
+      if (current === attempt) session({ status: 'active', startedAt: Date.now() });
+    }, 1800);
+    update({ video: mode === 'video' });
     return;
   }
   try {
@@ -285,8 +299,8 @@ async function dial(mode:Mode,title:string,ids:string[],conversation?:string) {
     attempt.user = ctx.userId;
     const participants = [...new Set([ctx.userId, ...ids])];
     if (participants.length > 6 || participants.length < 2) { finish('Choose one to five relatives on the Calls page.'); return; }
-    timeout(attempt,60000,'Could not start the call. Check your permissions and try again.');
-    if (!await capture(attempt,mode === 'video',participants.length > 2)) return;
+    timeout(attempt, 60000, 'Could not start the call. Check your permissions and try again.');
+    if (!await capture(attempt, mode === 'video', participants.length > 2)) return;
     if (current !== attempt) return;
     const others = participants.filter(uid => uid !== ctx.userId);
     let chat = conversation;
@@ -296,14 +310,14 @@ async function dial(mode:Mode,title:string,ids:string[],conversation?:string) {
       if (current !== attempt) return;
       const match = chats.find(c => !c.archived && c.kind === 'group' && c.participant_ids.length === participants.length &&
         participants.every(id => c.participant_ids.includes(id)));
-      chat = (match ?? await api.createConversation(ctx.familyId,'group',participants)).id;
+      chat = (match ?? await api.createConversation(ctx.familyId, 'group', participants)).id;
     }
     if (current !== attempt) return;
-    const call = await api.startCall(chat,mode);
-    if (current !== attempt) { sendEnd(call.id,'end'); return; }
+    const call = await api.startCall(chat, mode);
+    if (current !== attempt) { sendEnd(call.id, 'end'); return; }
     attempt.id = call.id;
-    session({id:call.id,status:'outgoing',people:call.people.filter(p => p.id !== ctx.userId)});
-    timeout(attempt,60000,'No answer.');
+    session({ id: call.id, status: 'outgoing', people: call.people.filter(p => p.id !== ctx.userId) });
+    timeout(attempt, 60000, 'No answer.');
     monitor(attempt);
     void syncCall();
   } catch (error) {
@@ -311,50 +325,50 @@ async function dial(mode:Mode,title:string,ids:string[],conversation?:string) {
   }
 }
 
-async function answer(audioOnly=false) {
+async function answer(audioOnly = false) {
   const attempt = current;
   const incoming = read().session;
   if (!attempt?.id || incoming?.status !== 'incoming' || attempt.answering) return;
   attempt.answering = true;
   sequence++;
-  session({status:'preparing'});
+  session({ status: 'preparing' });
   try {
-    if (!await capture(attempt,incoming.mode === 'video' && !audioOnly,incoming.people.length > 1)) return;
-    const call = await api.transitionCall(attempt.id,'accept');
+    if (!await capture(attempt, incoming.mode === 'video' && !audioOnly, incoming.people.length > 1)) return;
+    const call = await api.transitionCall(attempt.id, 'accept');
     if (current !== attempt) return;
     attempt.answering = false;
     attempt.lastSync = Date.now();
-    connect(attempt,call);
+    connect(attempt, call);
   } catch (error) {
-    if (current === attempt) finish(explain(error),!(error instanceof ApiError));
+    if (current === attempt) finish(explain(error), !(error instanceof ApiError));
   }
 }
 
 export const useCallStore = create<CallState>(() => ({
   ...initial,
-  startOutgoingCall:dial,
-  acceptIncomingCall:answer,
-  handleCallEvent:syncCall,
-  endCall:() => finish(),
-  toggleMinimize:() => update({isMinimized:!read().isMinimized}),
-  toggleMute:() => {
+  startOutgoingCall: dial,
+  acceptIncomingCall: answer,
+  handleCallEvent: syncCall,
+  endCall: () => finish(),
+  toggleMinimize: () => update({ isMinimized: !read().isMinimized }),
+  toggleMute: () => {
     const mic = read().local?.getAudioTracks()[0];
     if (mic?.readyState === 'ended') {
-      update({muted:false});
+      if (read().switching) return;
+      update({ muted: false });
       void changeSource('audio');
       return;
     }
     if (mic) mic.enabled = read().muted;
-    update({muted:!read().muted});
+    update({ muted: !read().muted });
     current?.transport?.broadcast(flags());
   },
-  toggleCamera:() => {
+  toggleCamera: () => {
     if (!current || read().switching) return;
-    if (read().session?.demo) update({video:!read().video});
-    else if (read().sharing) void changeSource('screen');
-    else if (read().video) void replace(current,'video',null,false);
+    if (read().session?.demo) { update({ video: !read().video }); return; }
+    if (read().sharing) void changeSource('screen');
     else void changeSource('video');
   },
-  switchDevice:changeSource,
-  shareScreen:() => void changeSource('screen'),
+  switchDevice: changeSource,
+  shareScreen: () => void changeSource('screen'),
 }));

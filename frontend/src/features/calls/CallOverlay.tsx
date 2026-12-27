@@ -43,9 +43,15 @@ function Picture({stream,mirror=false}:{stream:MediaStream;mirror?:boolean}) {
     const play = () => { void video.play().catch(() => undefined); };
     play();
     stream.addEventListener('addtrack', play);
+    // Resume playback when a video track un-mutes after a network hiccup.
     stream.getVideoTracks().forEach(t => { t.addEventListener('unmute', play); });
+    const onAddTrack = (e: MediaStreamTrackEvent) => {
+      if (e.track.kind === 'video') e.track.addEventListener('unmute', play);
+    };
+    stream.addEventListener('addtrack', onAddTrack as EventListener);
     return () => {
       stream.removeEventListener('addtrack', play);
+      stream.removeEventListener('addtrack', onAddTrack as EventListener);
       stream.getVideoTracks().forEach(t => { t.removeEventListener('unmute', play); });
       video.srcObject = null;
     };
@@ -66,9 +72,12 @@ function Sound({stream,name,sink}:{stream:MediaStream;name:string;sink:string}) 
     const play = () => { void audio.play().then(() => setBlocked(false)).catch(() => {
       if (audio.srcObject === stream && stream.getAudioTracks().length) setBlocked(true);
     }); };
-    stream.addEventListener('addtrack',play);
+    // Listen for new tracks (e.g. audio track arriving after video is established).
+    stream.addEventListener('addtrack', play);
+    // Listen for tracks becoming active after being muted at the network layer.
     stream.getAudioTracks().forEach(t => { t.addEventListener('unmute', play); });
-    if (stream.getAudioTracks().length) play();
+    // Try playing immediately — if no audio tracks yet, the browser will play once they arrive.
+    void audio.play().then(() => setBlocked(false)).catch(() => undefined);
     return () => {
       stream.removeEventListener('addtrack',play);
       stream.getAudioTracks().forEach(t => { t.removeEventListener('unmute', play); });
@@ -175,7 +184,7 @@ export function CallOverlay() {
     </div>
     <header>
       <div><strong>{session.title}</strong>
-        <small>{session.demo?'Demo · ':''}{session.mode === 'video' || call.video?'Video':'Voice'} · {label}</small>
+        <small>{session.demo?'Demo · ':''}{call.video || session.mode === 'video' ?'Video':'Voice'} · {label}</small>
       </div>
       {!incoming && <button className="call-round" aria-label={mini?'Expand call':'Minimize call'} onClick={() => {
         configure(false); call.toggleMinimize();

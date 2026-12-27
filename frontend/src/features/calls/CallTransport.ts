@@ -12,6 +12,8 @@ type Link = {
   queue: Promise<void>;
   pending: RTCIceCandidateInit[];
   restart?: number;
+  iceFlush?: number;
+  iceBatch: RTCIceCandidate[];
 };
 
 const FALLBACK_ICE: RTCIceServer[] = [
@@ -23,6 +25,18 @@ const FALLBACK_ICE: RTCIceServer[] = [
     ],
   },
 ];
+
+// Merge partial peer-state updates so the store only re-renders once per batch.
+function merge(a: Record<string, Remote>, b: Record<string, Remote>): Record<string, Remote> {
+  if (Object.keys(a).length !== Object.keys(b).length) return b;
+  for (const id of Object.keys(b)) {
+    const pa = a[id], pb = b[id];
+    if (!pa) return b;
+    if (pa.connected !== pb.connected || pa.muted !== pb.muted || pa.video !== pb.video ||
+      pa.sharing !== pb.sharing || pa.weak !== pb.weak || pa.stream !== pb.stream) return b;
+  }
+  return a; // nothing actually changed — reuse the reference to skip a React re-render
+}
 
 // One stable audio/video transceiver pair per member, even for audio-only starts.
 // Replacing a camera or sharing the display doesn't need a second SDP negotiation.
@@ -53,9 +67,15 @@ export class CallTransport {
     this.stats = window.setInterval(() => void this.measure(), 5000);
   }
 
+  private lastPublished: Record<string, Remote> = {};
+
   private publish() {
-    if (!this.stopped) {
-      this.report(Object.fromEntries([...this.links].map(([id, link]) => [id, { ...link.remote }])));
+    if (this.stopped) return;
+    const next = Object.fromEntries([...this.links].map(([id, link]) => [id, { ...link.remote }]));
+    const merged = merge(this.lastPublished, next);
+    if (merged !== this.lastPublished) {
+      this.lastPublished = merged;
+      this.report(merged);
     }
   }
 
@@ -159,6 +179,7 @@ export class CallTransport {
     if (!link) return;
     this.links.delete(id);
     clearTimeout(link.restart);
+    clearTimeout(link.iceFlush);
     link.pc.close();
     link.remote.stream.getTracks().forEach((track) => track.stop());
   }
@@ -197,7 +218,7 @@ export class CallTransport {
     const pc = new RTCPeerConnection({
       iceServers,
       bundlePolicy: 'max-bundle',
-      iceCandidatePoolSize: 2,
+      iceCandidatePoolSize: 4,
     });
     const local = this.stream;
     const options: RTCRtpTransceiverInit = { direction: 'sendrecv', streams: [local] };
@@ -211,7 +232,7 @@ export class CallTransport {
       sharing: false,
       weak: false,
     };
-    const link: Link = { pc, remote, audio, video, offer, queue: Promise.resolve(), pending: [] };
+    const link: Link = { pc, remote, audio, video, offer, queue: Promise.resolve(), pending: [], iceBatch: [] };
     this.links.set(id, link);
 
     const handleState = () => {
@@ -236,16 +257,26 @@ export class CallTransport {
     };
 
     pc.onicecandidate = (event) => {
-      if (event.candidate && this.links.get(id) === link) this.send(id, 'ice', event.candidate);
+      if (!event.candidate || this.links.get(id) !== link) return;
+      // Batch ICE candidates and flush together to reduce signaling round-trips.
+      link.iceBatch.push(event.candidate);
+      clearTimeout(link.iceFlush);
+      link.iceFlush = window.setTimeout(() => {
+        if (this.links.get(id) !== link || !link.iceBatch.length) return;
+        const batch = link.iceBatch.splice(0);
+        for (const candidate of batch) this.send(id, 'ice', candidate);
+      }, 20);
     };
     pc.ontrack = (event) => {
       if (this.links.get(id) !== link) return;
       if (!remote.stream.getTracks().some((t) => t.id === event.track.id)) {
         remote.stream.addTrack(event.track);
       }
+      // Trigger publish when the track becomes live (e.g. video enabled mid-call).
       event.track.onunmute = () => {
         if (this.links.get(id) === link) this.publish();
       };
+      // Also publish immediately so the UI can react to the new track kind.
       this.publish();
     };
     pc.onconnectionstatechange = handleState;
