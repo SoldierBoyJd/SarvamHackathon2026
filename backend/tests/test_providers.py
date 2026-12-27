@@ -87,6 +87,7 @@ def test_ai_input_validation():
     req = ai.TranslateRequest(
         **base,
         model="sarvam-translate:v1",
+        source_language_code="en-IN",
         target_language_code="ur-IN",
         text="hello",
     )

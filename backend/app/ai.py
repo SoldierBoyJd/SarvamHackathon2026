@@ -75,7 +75,7 @@ class TranslateRequest(Input):
     operation_id: UUID
     consent_id: UUID
     share_with_sarvam: StrictBool
-    model: Literal["sarvam-translate:v1", "mayura:v1"] = "sarvam-translate:v1"
+    model: Literal["sarvam-translate:v1", "mayura:v1"] = "mayura:v1"
     source_language_code: Literal["auto"] | TranslateLang = "auto"
     target_language_code: TranslateLang
     text: str = Field(min_length=1, max_length=2000)
@@ -90,6 +90,8 @@ class TranslateRequest(Input):
                 and self.source_language_code not in MAYURA_LANGS
             ) or self.target_language_code not in MAYURA_LANGS:
                 raise ValueError("unsupported language for mayura:v1")
+        elif self.source_language_code == "auto":
+            raise ValueError("sarvam-translate:v1 requires an explicit source_language_code")
         return self
 
 
@@ -178,7 +180,8 @@ async def summarize_text(text, language):
                     {"role": "user", "content": text},
                 ],
                 "temperature": 0.3,
-                "max_tokens": 512,
+                "max_tokens": 1024,
+                "reasoning_effort": "low",
             },
         )
         r.raise_for_status()
@@ -186,9 +189,12 @@ async def summarize_text(text, language):
         choices = data["choices"]
         if not isinstance(choices, list) or not choices:
             raise ValueError("empty choices")
+        content = choices[0]["message"].get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty summary")
         return SummarizeResult(
             request_id=str(data.get("id") or ""),
-            summary=choices[0]["message"]["content"],
+            summary=content.strip(),
         )
 
 
