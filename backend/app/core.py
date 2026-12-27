@@ -1,0 +1,97 @@
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import DateTime, func
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    environment: Literal["development", "production", "test"] = "development"
+    database_url: SecretStr
+    migration_url: SecretStr | None = None
+    session_secret: SecretStr = Field(min_length=32)
+    origins: list[str] = ["http://localhost:5173"]
+    base_url: str = "http://localhost:8000"
+    redis_url: SecretStr = SecretStr("")
+    cookie_secure: bool = True
+    supabase_url: str = ""
+    jwt_audience: str = "authenticated"
+    r2_account: str = ""
+    r2_bucket: str = ""
+    r2_access: SecretStr = SecretStr("")
+    r2_secret: SecretStr = SecretStr("")
+    sarvam_key: SecretStr = SecretStr("")
+    budget_milli: int = Field(default=1100000, ge=0, le=1100000)
+    user_milli: int = Field(default=50000, ge=0)
+    operation_milli: int = Field(default=1000, ge=0)
+    max_milli_per_clip: int = Field(default=0, ge=0)
+    max_milli_per_translate: int = Field(default=0, ge=0)
+    max_milli_per_summary: int = Field(default=0, ge=0)
+
+
+cfg = Settings()
+if "*" in cfg.origins or (
+    cfg.environment == "production"
+    and (
+        not cfg.cookie_secure
+        or not all(o.startswith("https://") for o in [*cfg.origins, cfg.base_url, cfg.supabase_url])
+        or any(
+            make_url(url.get_secret_value()).query.get("ssl") != "verify-full"
+            for url in (cfg.database_url, cfg.migration_url)
+            if url
+        )
+    )
+):
+    raise RuntimeError("Check TLS, cookies and allowed origins")
+
+engine = create_async_engine(
+    cfg.database_url.get_secret_value(),
+    pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=3,
+    pool_timeout=5,
+    hide_parameters=True,
+    connect_args={"command_timeout": 10, "timeout": 5},
+)
+sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def transaction():
+    async with sessions.begin() as db:
+        yield db
+
+
+DB = Annotated[AsyncSession, Depends(transaction, scope="function")]
+
+
+def now():
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {datetime: DateTime(timezone=True)}  # noqa: RUF012
+
+
+class Record(Base):
+    __abstract__ = True
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+Label = Annotated[str, Field(min_length=1, max_length=80)]
+
+
+def check(ok, code=403, reason="forbidden"):
+    if not ok:
+        raise HTTPException(code, reason)

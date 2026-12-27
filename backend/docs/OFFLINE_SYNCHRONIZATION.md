@@ -1,0 +1,9 @@
+# Message synchronization v1
+
+1. Construct EncryptedQueue(userId, deviceId, familyId). Only enqueue output from a reviewed encryption library. Each operation has a stable operation_id, device_id, resource_id (conversation UUID), client_timestamp, schema_version 1, operation_type message.send and an envelope payload.
+2. flush sends up to 30 pending records individually to POST /sync/push. A family row lock serializes sequence assignment. PostgreSQL commits the receipt and message together. A duplicate returns the original record. A changed payload for an existing ID gives 409. Reauthorize every retry.
+3. The client stores the response and removes its pending record atomically after checking operation, device and conversation. Network or quota failures leave pending data retryable. Stop on conflicts and expose resolution to the user. Never regenerate the UUID after an ambiguous failure.
+4. GET /sync/pull?family_id=…&cursor=0&limit=30 returns items and cursor. Call pullPage until fewer than 30 items arrive. Commit the page and cursor together. The upper bound is the observed family sequence. Sequence gaps can reflect invisible conversations. Never reuse a conversation-filtered cursor as a family cursor.
+5. After reconnect, initial login, a sync hint or a failed notification, pull again. GET /sync/status?family_id=… reports the high-water mark. Receipt changes use GET /messages/{id}/receipts. Only send read when the user chooses that signal.
+
+Family entries use a separate timeline and optimistic version checks. A stale edit returns 409. Fetch the latest revision and let the author merge before retrying. Cursor replay currently covers messages only. Keep unsynced edits locally. Never discard the legacy Dexie queue. UI retry controls, cache retention and secure local key storage remain client tasks.

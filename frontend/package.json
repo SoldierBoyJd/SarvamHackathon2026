@@ -17,6 +17,7 @@
     "@fontsource/jetbrains-mono": "^6.0.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "@supabase/supabase-js": "^2.121.0",
     "@tanstack/react-query": "^5.66.0",
     "@types/three": "^0.188.0",
     "dexie": "^4.0.11",

@@ -14,6 +14,9 @@ import {
 } from 'lucide-react';
 import { familyService } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
+import { CardGridSkeleton } from '@/components/feedback/Skeleton';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useToastStore } from '@/components/feedback/Toast';
 
 import type { MemoryCategory, MemoryItem } from '@/types/domain';
@@ -42,7 +45,7 @@ export const MemoriesPage: React.FC = () => {
   const memoryId = params.get('memory');
   const openAlbum = Boolean(memoryId) || params.get('album') === 'all';
   const { pushToast } = useToastStore();
-  const { data: initialMemories = [] } = useQuery({
+  const { data: initialMemories = [], isLoading: loadingMemories } = useQuery({
     queryKey: ['memories'],
     queryFn: familyService.getMemories,
   });
@@ -102,8 +105,9 @@ export const MemoriesPage: React.FC = () => {
     return Array.from(map.values()).sort((a, b) => b.year - a.year);
   }, [memories]);
 
+  const debouncedSearch = useDebouncedValue(search, 200);
   const filtered = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return memories.filter((m) => {
       const catOk = category === 'all' || m.category === category;
       const yearOk = selectedYear === null || selectedYear === 0 || m.year === selectedYear;
@@ -115,7 +119,7 @@ export const MemoriesPage: React.FC = () => {
         String(m.year).includes(q);
       return catOk && yearOk && searchOk;
     });
-  }, [memories, category, selectedYear, search]);
+  }, [memories, category, selectedYear, debouncedSearch]);
 
   const toggleOfflineSave = async (memory: MemoryItem) => {
     const updated: MemoryItem = { ...memory, savedForOffline: !memory.savedForOffline };
@@ -282,7 +286,15 @@ export const MemoriesPage: React.FC = () => {
             </RoomIntro>
 
             <div className="year-stack">
-              {yearBuckets.map((bucket) => (
+              {loadingMemories && memories.length === 0 ? (
+                <CardGridSkeleton count={3} />
+              ) : yearBuckets.length === 0 ? (
+                <EmptyState
+                  icon={<BookOpen size={22} />}
+                  title="No memories yet"
+                  description="Add your first family story or photograph to start the album."
+                />
+              ) : yearBuckets.map((bucket) => (
                 <button
                   key={bucket.year}
                   type="button"
@@ -293,6 +305,8 @@ export const MemoriesPage: React.FC = () => {
                     <img
                       src={bucket.cover}
                       alt={`${bucket.year}`}
+                      loading="lazy"
+                      decoding="async"
                       className="h-16 w-16 shrink-0 rounded-[var(--radius-md)] object-cover shadow-xs"
                     />
                   ) : (

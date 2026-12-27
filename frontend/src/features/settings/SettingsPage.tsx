@@ -1,3 +1,5 @@
+import { useAuth } from '@/features/auth/AuthProvider';
+import { SignOutButton } from '@/features/auth/SignOutButton';
 import { BRAND } from '@/config/brand';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
@@ -19,6 +21,7 @@ export const SettingsPage: React.FC = () => {
     setReadingScale,
     setSimulatedOffline,
   } = useAppPreferences();
+  const { session } = useAuth();
   const { pushToast } = useToastStore();
   const webglSupported = useWorldStore((s) => s.webglSupported);
   const deviceTier = useWorldStore((s) => s.deviceTier);
@@ -44,6 +47,15 @@ export const SettingsPage: React.FC = () => {
         description="Adjust reading comfort, appearance, offline storage and your family’s verified devices." />
 
       <div className="mt-8 space-y-6">
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-white/20 bg-[var(--room-panel)]/85 p-5 sm:p-6">
+          <div className="min-w-0 text-[var(--room-text)]">
+            <h2 className="font-display [overflow-wrap:anywhere]">
+              {session.kind === 'member' ? session.name || 'Apnaa account' : 'Demo session'}
+            </h2>
+            <p className="mt-1 text-sm text-[var(--room-muted)]">These rooms use sample family data.</p>
+          </div>
+          <SignOutButton className="glass-link" />
+        </section>
         {/* 3D World & Motion Comfort */}
         <section data-room-action="motion" tabIndex={-1} className="rounded-[var(--radius-lg)] border border-[var(--room-muted)]/20 bg-[var(--room-panel)]/78 p-5 text-[var(--room-text)] backdrop-blur-md sm:p-6">
           <div className="flex items-center justify-between gap-2">

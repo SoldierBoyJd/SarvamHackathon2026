@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Clock, Phone, ShieldCheck, Users, Video } from 'lucide-react';
 import { familyService } from '@/services/familyService';
 import { Avatar } from '@/components/media/Avatar';
+import { ListRowsSkeleton } from '@/components/feedback/Skeleton';
+import { EmptyState } from '@/components/feedback/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { useCallStore } from './callStore';
 
@@ -37,7 +39,7 @@ const FAMILY_ROOMS = [
 
 export const CallsPage: React.FC = () => {
   const { startOutgoingCall } = useCallStore();
-  const { data: members = [] } = useQuery({
+  const { data: members = [], isLoading: loadingMembers } = useQuery({
     queryKey: ['members'],
     queryFn: familyService.getMembers,
   });
@@ -107,7 +109,15 @@ export const CallsPage: React.FC = () => {
         </p>
 
         <div className="mt-4 divide-y divide-white/8">
-          {callableMembers.map((member) => (
+          {loadingMembers ? (
+            <ListRowsSkeleton count={3} />
+          ) : callableMembers.length === 0 ? (
+            <EmptyState
+              icon={<Phone className="h-5 w-5" />}
+              title="No family members to call yet"
+              description="Invite family members to your home to start encrypted voice and video calls."
+            />
+          ) : callableMembers.map((member) => (
             <div
               key={member.id}
               className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-1 last:pb-1"

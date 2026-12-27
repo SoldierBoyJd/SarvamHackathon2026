@@ -1,3 +1,4 @@
+import { useAuth } from '@/features/auth/AuthProvider';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -120,7 +121,9 @@ function Question({ prompt }: { prompt: string }) {
 }
 
 export function HomePage() {
+  const { session } = useAuth();
   const { data: members = [] } = useQuery({ queryKey: ['members'], queryFn: familyService.getMembers });
+  const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? 'Aarav';
   const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations });
   const { data: memories = [] } = useQuery({ queryKey: ['memories'], queryFn: familyService.getMemories });
   const { data: activities = [] } = useQuery({ queryKey: ['activities'], queryFn: familyService.getActivities });
@@ -148,7 +151,10 @@ export function HomePage() {
         <div className="lake-pin"><ParticleSlot /></div>
         <section className="opening" aria-labelledby="home-title">
           <div className="opening-copy">
-            <p className="micro salutation">{greeting()}, {members[0]?.preferredName ?? 'Aarav'}<br />{BRAND.defaultFamilyOrigin}</p>
+            <p className="micro salutation">
+              {greeting()}{firstName && ', ' + firstName}<br />
+              {session.kind === 'member' ? 'Sample family space' : BRAND.defaultFamilyOrigin}
+            </p>
             <h1 id="home-title">
               <em>Where</em>
               <span>Our stories</span>
@@ -174,8 +180,8 @@ export function HomePage() {
             <div className="photo-page">
             <span className="album-tab" aria-hidden="true"><Heart size={16} /></span>
             <Link className="feature-image" to={memoryUrl} aria-label={'Open ' + memory.title}>
-              <img decoding="async" fetchPriority="low" src={memory.coverImageUrl} alt={memory.title} key={memory.id}
-                onError={e => { if (!e.currentTarget.src.endsWith('/images/museum-gallery.jpg')) e.currentTarget.src = '/images/museum-gallery.jpg'; }} />
+              <img loading="lazy" decoding="async" fetchPriority="low" src={memory.coverImageUrl} alt={memory.title} key={memory.id}
+                onError={e => { if (!e.currentTarget.src.endsWith('/images/museum-gallery.webp')) e.currentTarget.src = '/images/museum-gallery.webp'; }} />
               <span>{memory.dateLabel}</span>
             </Link>
             <svg aria-hidden="true" className="postmark" viewBox="0 0 156 90" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -207,7 +213,7 @@ export function HomePage() {
           <header className="journal-header micro"><h2>Around the <em>family</em></h2><Link to="/family">Our family <ArrowUpRight size={16}/></Link></header>
           <div className="photo-line">
             {links.map(({ to, name, headline, detail }) => <Link className="family-print" to={to} key={to}>
-              <img alt="" loading="lazy" decoding="async" src={`/images/apnaa-${to.slice(1)}.jpg`} />
+              <img alt="" loading="lazy" decoding="async" src={`/images/apnaa-${to.slice(1)}.webp`} />
               <span>{name} <ArrowUpRight size={20}/></span>
               <strong>{headline}</strong>
               <small>{detail}</small>

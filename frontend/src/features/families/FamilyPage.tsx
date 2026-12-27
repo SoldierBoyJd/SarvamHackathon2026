@@ -15,6 +15,8 @@ import {
 import { BRAND } from '@/config/brand';
 import { familyService } from '@/services/familyService';
 import { Avatar } from '@/components/media/Avatar';
+import { CardGridSkeleton } from '@/components/feedback/Skeleton';
+import { EmptyState } from '@/components/feedback/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { useCallStore } from '@/features/calls/callStore';
 import { useToastStore } from '@/components/feedback/Toast';
@@ -45,7 +47,7 @@ export const FamilyPage: React.FC = () => {
   const { startOutgoingCall } = useCallStore();
   const { pushToast } = useToastStore();
 
-  const { data: members = [] } = useQuery({
+  const { data: members = [], isLoading: loadingMembers } = useQuery({
     queryKey: ['members'],
     queryFn: familyService.getMembers,
   });
@@ -100,7 +102,15 @@ export const FamilyPage: React.FC = () => {
       <div className="mt-7 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* Left: Generational Constellation Nodes */}
         <div className="space-y-5 lg:col-span-7">
-          {generations.map((gen) => (
+          {loadingMembers ? (
+            <CardGridSkeleton count={3} />
+          ) : generations.length === 0 ? (
+            <EmptyState
+              icon={<UserPlus className="h-5 w-5" />}
+              title="Your family circle is empty"
+              description="Invite your parents, elders, or siblings to join your private digital home."
+            />
+          ) : generations.map((gen) => (
             <section
               key={gen.label}
               aria-label={gen.label}

@@ -243,6 +243,8 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                           <img
                             src={item.coverImageUrl}
                             alt={item.title}
+                            loading="lazy"
+                            decoding="async"
                             className="aspect-[4/3] w-full rounded-[4px] object-cover"
                           />
                           <figcaption className="mt-2 px-1 pb-1 font-display text-xs italic text-[#5E4B3B]">
@@ -475,7 +477,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
             <div className="mobile-memory-scroll" key={current.id}>
               {current.coverImageUrl ? (
                 <figure className="mobile-memory-photo">
-                  <img src={current.coverImageUrl} alt={current.title} />
+                  <img src={current.coverImageUrl} alt={current.title} loading="lazy" decoding="async" />
                   <figcaption>Captured by {current.authorName}</figcaption>
                 </figure>
               ) : (
@@ -553,6 +555,8 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                         <img
                           src={current.coverImageUrl}
                           alt={current.title}
+                          loading="lazy"
+                          decoding="async"
                           className="aspect-[16/10] w-full rounded-[4px] object-cover shadow-md"
                         />
                       ) : (

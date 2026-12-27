@@ -1,3 +1,6 @@
+import { SignOutButton } from '@/features/auth/SignOutButton';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { NavLink } from 'react-router-dom';
 import {
   Home, MessageCircleHeart, Phone, BookImage, Gamepad2, CalendarHeart, Users, Sprout,
@@ -69,7 +72,7 @@ export function FamilySidebar({ panel, onClose, onSwitch, toggle3D, showWorld }:
     else dialog.current?.querySelector('button')?.focus();
   }, [panel]);
 
-  const term = query.trim().toLowerCase();
+  const term = useDebouncedValue(query, 200).trim().toLowerCase();
   const results = [
     ...FAMILY_ROOMS, ...extras,
     ...memories.map(m => ({ to: '/memories?memory=' + encodeURIComponent(m.id), label: m.title })),
@@ -113,6 +116,7 @@ export function FamilySidebar({ panel, onClose, onSwitch, toggle3D, showWorld }:
               {extras.map(({ to, label, icon: Icon }) => (
                 <NavLink key={to} to={to} onClick={onClose}><Icon size={17} />{label}</NavLink>
               ))}
+              <SignOutButton />
               <SyncStatusPill />
             </div>
           </>
@@ -122,7 +126,13 @@ export function FamilySidebar({ panel, onClose, onSwitch, toggle3D, showWorld }:
               <input type="search" aria-label="Search rooms and memories" placeholder="Search rooms and memories"
                 value={query} onChange={e => setQuery(e.target.value)} />
               {results.map(r => <NavLink key={r.to} to={r.to} onClick={onClose}>{r.label}<ArrowUpRight /></NavLink>)}
-              {!results.length && <p>No rooms or memories found.</p>}
+              {!results.length && (
+                <EmptyState
+                  icon={<Search size={20} />}
+                  title="No rooms or memories found"
+                  description="Try a different word or clear your search."
+                />
+              )}
             </> : <>
               <h2>Family updates</h2>
               {conversations.map(c => <NavLink key={c.id} to={'/conversations?thread=' + c.id} onClick={onClose}>

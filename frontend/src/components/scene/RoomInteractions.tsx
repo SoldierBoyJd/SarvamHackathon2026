@@ -131,7 +131,7 @@ export function RoomObjects({ room }: {room: DestinationId}) {
         onMouseEnter={() => {
           if (action === 'swing') impulse.current = performance.now();
         }} onClick={event => activate(item,event.currentTarget)}>
-        {cover && <img className="framed-memory" data-frame={i+1} src={cover} alt="" draggable={false}
+        {cover && <img className="framed-memory" data-frame={i+1} src={cover} alt="" loading="lazy" decoding="async" draggable={false}
           onError={e => { e.currentTarget.hidden = true; }} />}
         <i /><span>{label}</span>
       </button>;

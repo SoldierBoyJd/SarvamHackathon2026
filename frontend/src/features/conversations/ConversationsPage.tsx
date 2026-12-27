@@ -24,6 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import { familyService } from '@/services/familyService';
+import { isLiveSession } from '@/services/apnaaApi';
+import { EmptyState } from '@/components/feedback/EmptyState';
+import { ListRowsSkeleton } from '@/components/feedback/Skeleton';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { CURRENT_USER_ID } from '@/services/mockData';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { useCallStore } from '@/features/calls/callStore';
@@ -121,7 +125,7 @@ export const ConversationsPage: React.FC = () => {
   const { startOutgoingCall } = useCallStore();
   const { pushToast } = useToastStore();
 
-  const { data: conversations = [] } = useQuery({
+  const { data: conversations = [], isLoading: loadingConversations } = useQuery({
     queryKey: ['conversations'],
     queryFn: familyService.getConversations,
   });
@@ -161,14 +165,15 @@ export const ConversationsPage: React.FC = () => {
     };
   }, [inThread, latest, selectedId, activeConversation?.id]);
 
+  const debouncedSearch = useDebouncedValue(searchQuery, 200);
   const filteredConversations = React.useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return conversations;
     return conversations.filter(
       (c) =>
         c.title.toLowerCase().includes(q) || c.lastMessagePreview.toLowerCase().includes(q),
     );
-  }, [conversations, searchQuery]);
+  }, [conversations, debouncedSearch]);
 
   // Synchronize queued offline messages when returning online
   React.useEffect(() => {
@@ -236,13 +241,26 @@ export const ConversationsPage: React.FC = () => {
     }));
     setDraft('');
     setReplyingTo(null);
-    await familyService.saveLocalMessage(newMsg);
-
     if (isOffline) {
+      await familyService.saveLocalMessage(newMsg);
       setPendingCount(1);
       setNetworkSyncState('offline');
       pushToast('Offline: message saved locally and queued.', 'warning');
+    } else if (isLiveSession()) {
+      try {
+        const sent = await familyService.sendLiveMessage(activeConversation.id, text);
+        setLocalMessagesByThread((prev) => ({
+          ...prev,
+          [activeConversation.id]: (prev[activeConversation.id] ?? []).map((m) =>
+            m.id === newMsg.id ? sent : m,
+          ),
+        }));
+      } catch {
+        updateMessageState(newMsg.id, 'failed');
+        pushToast('Could not send message. Please retry.', 'warning');
+      }
     } else {
+      await familyService.saveLocalMessage(newMsg);
       setTimeout(() => updateMessageState(newMsg.id, 'synchronizing'), 350);
       setTimeout(() => updateMessageState(newMsg.id, 'delivered'), 1100);
     }
@@ -332,9 +350,17 @@ export const ConversationsPage: React.FC = () => {
         </div>
 
         <div className="flex-1 divide-y divide-white/8 overflow-y-auto">
-          {filteredConversations.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[var(--room-muted)]/75">
-              No conversations match “{searchQuery}”.
+          {loadingConversations ? (
+            <div className="p-4">
+              <ListRowsSkeleton count={4} />
+            </div>
+          ) : filteredConversations.length === 0 ? (
+            <div className="p-4">
+              <EmptyState
+                icon={<Search size={20} />}
+                title="No conversations found"
+                description={searchQuery.trim() ? `No rooms match “${searchQuery}”.` : 'Start a private family room to begin chatting.'}
+              />
             </div>
           ) : (
             filteredConversations.map((conv) => {

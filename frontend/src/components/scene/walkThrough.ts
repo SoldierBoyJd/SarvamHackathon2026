@@ -2,7 +2,7 @@ import { routeToDestination } from '@/world/sceneConfig';
 import type { DestinationId } from '@/world/types';
 
 export const roomImage = (id: DestinationId) => id === 'home'
-  ? '/images/apnaa-courtyard.png' : '/images/apnaa-' + id + '.jpg';
+  ? '/images/apnaa-courtyard.webp' : '/images/apnaa-' + id + '.webp';
 
 const smooth = (p: number) => {
   const x = Math.max(0, Math.min(1, p));

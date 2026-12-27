@@ -1,17 +1,89 @@
 import { create } from 'zustand';
-import type { CallParticipant, CallSession } from '@/types/domain';
+import { apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
 import { MOCK_MEMBERS } from '@/services/mockData';
+import type { CallParticipant, CallSession } from '@/types/domain';
 
 interface CallState {
   session: CallSession | null;
   isMinimized: boolean;
   startOutgoingCall: (mode: 'voice' | 'video', title: string, memberIds: string[]) => void;
   simulateIncomingCall: (mode: 'voice' | 'video') => void;
+  receiveIncomingCall: (callId: string) => Promise<void>;
   acceptIncomingCall: () => void;
   endCall: () => void;
   toggleMute: () => void;
   toggleCamera: () => void;
   toggleMinimize: () => void;
+}
+
+let activePc: RTCPeerConnection | null = null;
+let activeSocket: WebSocket | null = null;
+let localStream: MediaStream | null = null;
+let activeCallId: string | null = null;
+
+function cleanupMedia() {
+  activeSocket?.close();
+  activeSocket = null;
+  activePc?.close();
+  activePc = null;
+  localStream?.getTracks().forEach((t) => t.stop());
+  localStream = null;
+  activeCallId = null;
+}
+
+async function openSignaling(
+  callId: string,
+  mode: 'voice' | 'video',
+  isCaller: boolean,
+  onConnected: () => void,
+) {
+  cleanupMedia();
+  activeCallId = callId;
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: mode === 'video',
+    });
+  } catch {
+    localStream = null;
+  }
+
+  const pc = new RTCPeerConnection({
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  });
+  activePc = pc;
+  localStream?.getTracks().forEach((track) => pc.addTrack(track, localStream!));
+
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/api/v1/calls/${encodeURIComponent(callId)}/signaling`);
+  activeSocket = ws;
+
+  pc.onicecandidate = (ev) => {
+    if (ev.candidate && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'ice', data: JSON.stringify(ev.candidate) }));
+    }
+  };
+
+  ws.onmessage = async (ev) => {
+    const msg = JSON.parse(ev.data) as { type: string; data?: string };
+    if (msg.type === 'ready') {
+      onConnected();
+      if (isCaller) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({ type: 'offer', data: JSON.stringify(offer) }));
+      }
+    } else if (msg.type === 'offer' && msg.data) {
+      await pc.setRemoteDescription(JSON.parse(msg.data) as RTCSessionDescriptionInit);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      ws.send(JSON.stringify({ type: 'answer', data: JSON.stringify(answer) }));
+    } else if (msg.type === 'answer' && msg.data) {
+      await pc.setRemoteDescription(JSON.parse(msg.data) as RTCSessionDescriptionInit);
+    } else if (msg.type === 'ice' && msg.data) {
+      await pc.addIceCandidate(JSON.parse(msg.data) as RTCIceCandidateInit);
+    }
+  };
 }
 
 const buildParticipants = (memberIds: string[], videoOn: boolean): CallParticipant[] => {
@@ -29,10 +101,49 @@ const buildParticipants = (memberIds: string[], videoOn: boolean): CallParticipa
     }));
 };
 
-export const useCallStore = create<CallState>((set) => ({
+export const useCallStore = create<CallState>((set, get) => ({
   session: null,
   isMinimized: false,
   startOutgoingCall: (mode, title, memberIds) => {
+    if (isLiveSession()) {
+      void (async () => {
+        const ctx = await ensureLiveContext();
+        const convs = await apnaaApi.conversations(ctx.familyId);
+        let direct = convs.find((c) => c.kind === 'direct');
+        if (!direct && memberIds.length) {
+          const target = memberIds.find((id) => id !== ctx.userId) ?? ctx.userId;
+          if (target !== ctx.userId) {
+            direct = await apnaaApi.createConversation(ctx.familyId, 'direct', [ctx.userId, target]);
+          }
+        }
+        if (!direct) return;
+        const call = await apnaaApi.startCall(direct.id, mode);
+        activeCallId = call.id;
+        set({
+          isMinimized: false,
+          session: {
+            id: call.id,
+            mode,
+            status: 'outgoing',
+            title,
+            participants: [
+              {
+                memberId: ctx.userId,
+                name: ctx.userName || 'You',
+                relationshipLabel: 'Family',
+                initials: 'ME',
+                isMuted: false,
+                isVideoOn: mode === 'video',
+                isSpeaking: true,
+              },
+            ],
+            quality: 'excellent',
+          },
+        });
+      })();
+      return;
+    }
+
     const participants = buildParticipants(memberIds, mode === 'video');
     set({
       isMinimized: false,
@@ -45,7 +156,6 @@ export const useCallStore = create<CallState>((set) => ({
         quality: 'excellent',
       },
     });
-    // Transition naturally from outgoing -> active after 2.2s
     setTimeout(() => {
       set((s) =>
         s.session && s.session.status === 'outgoing'
@@ -67,21 +177,73 @@ export const useCallStore = create<CallState>((set) => ({
       },
     });
   },
-  acceptIncomingCall: () =>
+  receiveIncomingCall: async (callId: string) => {
+    const call = await apnaaApi.getCall(callId);
+    activeCallId = call.id;
+    set({
+      isMinimized: false,
+      session: {
+        id: call.id,
+        mode: call.mode,
+        status: 'incoming',
+        title: 'Family Call',
+        participants: [
+          {
+            memberId: call.caller,
+            name: 'Family Member',
+            relationshipLabel: 'Family',
+            initials: 'FM',
+            isMuted: false,
+            isVideoOn: call.mode === 'video',
+            isSpeaking: true,
+          },
+        ],
+        quality: 'good',
+      },
+    });
+  },
+  acceptIncomingCall: () => {
+    const current = get().session;
+    if (isLiveSession() && current && activeCallId) {
+      const cid = activeCallId;
+      void (async () => {
+        await apnaaApi.transitionCall(cid, 'accept');
+        await openSignaling(cid, current.mode, false, () => {
+          set((s) =>
+            s.session
+              ? { session: { ...s.session, status: 'active', startedAt: Date.now() } }
+              : s,
+          );
+        });
+      })();
+      return;
+    }
     set((s) =>
       s.session
         ? { session: { ...s.session, status: 'active', startedAt: Date.now() } }
         : s,
-    ),
-  endCall: () => set({ session: null, isMinimized: false }),
+    );
+  },
+  endCall: () => {
+    const cid = activeCallId;
+    cleanupMedia();
+    if (isLiveSession() && cid) {
+      void apnaaApi.transitionCall(cid, 'end').catch(() => undefined);
+    }
+    set({ session: null, isMinimized: false });
+  },
   toggleMute: () =>
     set((s) => {
       if (!s.session) return s;
+      const nextMuted = !(s.session.participants[0]?.isMuted ?? false);
+      localStream?.getAudioTracks().forEach((t) => {
+        t.enabled = !nextMuted;
+      });
       return {
         session: {
           ...s.session,
-          participants: s.session.participants.map((p) =>
-            p.memberId === 'member-aarav' ? { ...p, isMuted: !p.isMuted } : p,
+          participants: s.session.participants.map((p, idx) =>
+            idx === 0 ? { ...p, isMuted: !p.isMuted } : p,
           ),
         },
       };
@@ -89,17 +251,18 @@ export const useCallStore = create<CallState>((set) => ({
   toggleCamera: () =>
     set((s) => {
       if (!s.session) return s;
-      const nextMode = s.session.mode === 'voice' ? 'video' : s.session.mode;
+      const nextVideo = !(s.session.participants[0]?.isVideoOn ?? false);
+      localStream?.getVideoTracks().forEach((t) => {
+        t.enabled = nextVideo;
+      });
       return {
         session: {
           ...s.session,
-          mode: nextMode,
-          participants: s.session.participants.map((p) =>
-            p.memberId === 'member-aarav' ? { ...p, isVideoOn: !p.isVideoOn } : p,
+          participants: s.session.participants.map((p, idx) =>
+            idx === 0 ? { ...p, isVideoOn: !p.isVideoOn } : p,
           ),
         },
       };
     }),
   toggleMinimize: () => set((s) => ({ isMinimized: !s.isMinimized })),
 }));
-

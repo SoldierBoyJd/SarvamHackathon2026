@@ -2,6 +2,7 @@ import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { Bot, Languages, FileText, Mic, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { apnaaApi, isLiveSession } from '@/services/apnaaApi';
 
 type AITool = 'translate' | 'transcribe' | 'summarize';
 
@@ -30,12 +31,47 @@ export const AICompanionPage: React.FC = () => {
   const [selectedTool, setSelectedTool] = React.useState<AITool>('translate');
   const [consentGranted, setConsentGranted] = React.useState(false);
   const [output, setOutput] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [liveError, setLiveError] = React.useState('');
 
   const current = SAMPLE_INPUTS[selectedTool];
 
-  const handleRunAI = () => {
-    if (!consentGranted) return;
-    setOutput(current.result);
+  const handleRunAI = async () => {
+    if (!consentGranted || busy) return;
+    setLiveError('');
+    if (!isLiveSession()) {
+      setOutput(current.result);
+      return;
+    }
+    setBusy(true);
+    try {
+      const base = {
+        operation_id: crypto.randomUUID(),
+        consent_id: crypto.randomUUID(),
+        share_with_sarvam: true as const,
+      };
+      if (selectedTool === 'translate') {
+        const res = await apnaaApi.translate({
+          ...base,
+          target_language_code: 'en-IN',
+          text: current.sample,
+        });
+        setOutput(res.translated_text);
+      } else if (selectedTool === 'summarize') {
+        const res = await apnaaApi.summarize({
+          ...base,
+          language: 'en-IN',
+          text: current.sample,
+        });
+        setOutput(res.summary);
+      } else {
+        setLiveError('Live voice transcription requires a recorded 16kHz PCM16 audio clip.');
+      }
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : 'AI request failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -141,13 +177,14 @@ export const AICompanionPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="mt-5 flex justify-end">
+        <div className="mt-5 flex flex-col items-end gap-2">
+          {liveError && <p className="text-sm text-[var(--notice-accent)]">{liveError}</p>}
           <Button
             variant="primary"
             className="w-full sm:w-auto disabled:bg-[var(--disabled-surface)] disabled:text-[var(--disabled-ink)] disabled:opacity-100!"
-            disabled={!consentGranted}
+            disabled={!consentGranted || busy}
             icon={<Bot className="h-4 w-4" />}
-            onClick={handleRunAI}
+            onClick={() => void handleRunAI()}
           >
             Process Selected Item
           </Button>

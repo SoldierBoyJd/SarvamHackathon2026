@@ -2,6 +2,9 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useWorldStore } from '@/world/worldStore';
 import { AppShell } from '@/app/layouts/AppShell';
+import { CardGridSkeleton } from '@/components/feedback/Skeleton';
+import { AuthProvider, useAuth } from '@/features/auth/AuthProvider';
+import { AuthPage } from '@/features/auth/AuthPage';
 import { HomePage } from '@/features/home/HomePage';
 
 // Lazy-load secondary & heavy feature routes for a fast initial bundle (<200KB gzipped)
@@ -35,8 +38,8 @@ const SettingsPage = lazy(() =>
 );
 
 const RouteFallback: React.FC = () => (
-  <div className="room-loading flex min-h-[50vh] items-center justify-center p-8 text-sm text-[var(--room-muted)]">
-    Opening room…
+  <div className="room-loading mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-10" aria-label="Opening room">
+    <CardGridSkeleton count={3} />
   </div>
 );
 
@@ -130,7 +133,31 @@ function SceneRoutes() {
   );
 }
 
-export function AppRouter() {
-  return <BrowserRouter><SceneRoutes /></BrowserRouter>;
+function SessionRoutes() {
+  const { session } = useAuth();
+  const { pathname, search, hash, state } = useLocation();
+  if (session.kind === 'loading' || pathname === '/auth/callback') {
+    return <main className="auth-loading" role="status">Opening Apnaa…</main>;
+  }
+  if (session.kind === 'recovery' && pathname !== '/reset-password') {
+    return <Navigate replace to="/reset-password"/>;
+  }
+  const from = state?.from;
+  const destination = typeof from === 'string' &&
+    /^\/(?:conversations|calls|memories|activities|together|family|ai-companion|settings)?(?:[?#]|$)/.test(from) ? from : '/';
+  const signedIn = session.kind === 'member' || session.kind === 'demo';
+  return <Routes>
+    {(['login', 'signup', 'forgot-password', 'check-email', 'reset-password'] as const).map(page =>
+      <Route key={page} path={'/' + page} element={session.kind === 'member'
+        ? <Navigate to={destination} replace /> : <AuthPage page={page} destination={destination} />} />)}
+    <Route path="/register" element={<Navigate to="/signup" replace />} />
+    <Route path="/sign-in" element={<Navigate to="/login" replace />} />
+    <Route path="/sign-up" element={<Navigate to="/signup" replace />} />
+    <Route path="*" element={signedIn ? <SceneRoutes /> :
+      <Navigate to="/login" state={{ from: pathname + search + hash }} replace />} />
+  </Routes>;
 }
 
+export function AppRouter() {
+  return <BrowserRouter><AuthProvider><SessionRoutes /></AuthProvider></BrowserRouter>;
+}
