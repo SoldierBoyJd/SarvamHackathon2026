@@ -55,3 +55,29 @@ async def test_content(group, monkeypatch):
     grouped = (await b.get(batch, params=ids)).json()
     assert [row["entry_id"] for row in grouped] == [entry.json()["id"]] * 2
     assert (await b.get(batch, params=[("entry_ids", act.json()["id"])])).json() == []
+
+
+async def test_add_and_remove_memory_files(group, monkeypatch):
+    a, b, _, fid = group
+    await register(a)
+    await register(b)
+    client = Mock()
+    client.generate_presigned_url.return_value = "https://storage.test"
+    client.head_object.return_value = {"ContentLength": 100, "ContentType": media.mime}
+    monkeypatch.setattr(media, "client", lambda: client)
+    entry = {"day": "2020-02-02", "kind": "everyday", "protocol": "mls10", "ciphertext": binary()}
+    saved = (await a.post(f"families/{fid}/memories", json=entry)).json()
+    path = "memories/" + saved["id"]
+    grant = (await a.post("media/upload-session", json={"family_id": fid, "size": 100})).json()
+    edit = dict(entry, attachment_ids=[grant["id"]], version=1)
+    assert (await a.patch(path, json=edit)).status_code == 422
+    assert (await a.post("media/" + grant["id"] + "/finalize")).is_success
+    assert (await b.patch(path, json=edit)).status_code == 403
+    other = (await a.post("families", json={"name": "Other house"})).json()["id"]
+    different = (await a.post(f"families/{other}/memories", json=entry)).json()
+    assert (await a.patch("memories/" + different["id"], json=edit)).status_code == 422
+    assert (await a.patch(path, json=edit)).json()["attachment_ids"] == [grant["id"]]
+    assert (await a.patch(path, json=edit)).status_code == 409
+    assert (await b.get(path)).json()["attachment_ids"] == [grant["id"]]
+    assert (await a.patch(path, json=dict(edit, version=2, attachment_ids=[]))).is_success
+    assert (await b.get(path)).json()["attachment_ids"] == []

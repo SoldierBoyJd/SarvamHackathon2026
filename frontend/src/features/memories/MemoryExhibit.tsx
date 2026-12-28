@@ -16,14 +16,13 @@ import {
   Frame,
   Heart,
   MapPin,
-  Mic,
-  Pause,
-  Play,
+  Pencil,
   RotateCw,
   Send,
 } from 'lucide-react';
 import { useWorldStore } from '@/world/worldStore';
 import type { MemoryItem } from '@/types/domain';
+import { MemoryMedia, MemoryPeople } from './MemoryMedia';
 
 interface MemoryExhibitProps {
   memories: MemoryItem[];
@@ -31,6 +30,8 @@ interface MemoryExhibitProps {
   onToggleOffline: (memory: MemoryItem) => void;
   onAddNote: (memoryId: string, noteText: string) => void;
   onAppreciate: (memoryId: string) => void;
+  canEdit: (memory: MemoryItem) => boolean;
+  onEdit: (memory: MemoryItem) => void;
 }
 
 type ExhibitMode = 'book' | 'frame';
@@ -65,6 +66,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
   onToggleOffline,
   onAddNote,
   onAppreciate,
+  canEdit, onEdit,
 }) => {
   const reducedMotion = useWorldStore((s) => s.reducedMotion);
   const [mode, setMode] = React.useState<ExhibitMode>('book');
@@ -77,7 +79,6 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
     key: number;
   } | null>(null);
   const [frameFlipped, setFrameFlipped] = React.useState(false);
-  const [playingVoice, setPlayingVoice] = React.useState(false);
   const [noteDraft, setNoteDraft] = React.useState('');
 
   // Interactive 3D tilt for the Gallery Frame
@@ -96,8 +97,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
     setIndex(initialIndex);
     setFlipState(null);
     setFrameFlipped(false);
-    setPlayingVoice(false);
-  }, [memories.length, initialIndex]);
+  }, [memories.length, initialIndex, memories[0]?.id]);
 
   const current = memories[index] ?? memories[0];
   if (!current) return null;
@@ -110,7 +110,6 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
     const nextIdx = (index + 1) % memories.length;
     setDirection(1);
     setFrameFlipped(false);
-    setPlayingVoice(false);
     if (isDesktopBook()) {
       setFlipState({ fromIndex: index, toIndex: nextIdx, direction: 1, key: Date.now() });
     } else {
@@ -123,7 +122,6 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
     const prevIdx = (index - 1 + memories.length) % memories.length;
     setDirection(-1);
     setFrameFlipped(false);
-    setPlayingVoice(false);
     if (isDesktopBook()) {
       setFlipState({ fromIndex: index, toIndex: prevIdx, direction: -1, key: Date.now() });
     } else {
@@ -197,6 +195,9 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
           <span className="rounded-full border border-white/15 bg-black/35 px-3 py-1.5 font-mono-meta text-xs text-[var(--room-muted)]">
             <span className="hidden md:inline">Memory </span>{index + 1} / {memories.length}
           </span>
+          {canEdit(current) && <button type="button" className="memory-edit-button" onClick={() => onEdit(current)}>
+            <Pencil size={14}/> Edit memory
+          </button>}
         </div>
 
         {/* ================================================================
@@ -232,51 +233,13 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                     <div>
                       <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-[#80654C] uppercase">
                         <span>{item.dateLabel}</span>
-                        <span className="inline-flex items-center gap-1">
+                        {item.location && <span className="inline-flex items-center gap-1 max-w-[60%] truncate">
                           <MapPin className="h-3 w-3" />
                           {item.location}
-                        </span>
+                        </span>}
                       </div>
 
-                      {item.coverImageUrl ? (
-                        <figure className="scrapbook-photo mt-4 rounded-[10px] border-[6px] border-[#FFFDF8] bg-[#FFFDF8] p-1 shadow-[0_10px_24px_rgba(40,26,14,0.22)]">
-                          <img
-                            src={item.coverImageUrl}
-                            alt={item.title}
-                            loading="lazy"
-                            decoding="async"
-                            className="aspect-[4/3] w-full rounded-[4px] object-cover"
-                          />
-                          <figcaption className="mt-2 px-1 pb-1 font-display text-xs italic text-[#5E4B3B]">
-                            Captured by {item.authorName}
-                          </figcaption>
-                        </figure>
-                      ) : (
-                        <div className="mt-5 flex aspect-[4/3] flex-col items-center justify-center rounded-[12px] border border-[#C6AE8D] bg-[#EDE0C6] p-5 text-center shadow-inner">
-                          <button
-                            type="button"
-                            disabled={!interactive}
-                            onClick={() => interactive && setPlayingVoice((v) => !v)}
-                            aria-label={playingVoice ? 'Pause voice story' : 'Play voice story'}
-                            className="flex h-16 w-16 cursor-pointer items-center justify-center rounded-full bg-[#7A3F23] text-[#FFFDF9] shadow-lg transition hover:scale-105"
-                          >
-                            {playingVoice ? (
-                              <Pause className="h-7 w-7" />
-                            ) : (
-                              <Play className="ml-1 h-7 w-7" />
-                            )}
-                          </button>
-                          <p className="mt-3 flex items-center gap-1.5 font-display text-base font-medium text-[#2A211B]">
-                            <Mic className="h-4 w-4 text-[#7A3F23]" />
-                            {playingVoice ? 'Playing Voice Memory…' : 'Listen to Spoken Memory'}
-                          </p>
-                          {item.voiceTranscriptPreview && (
-                            <p className="mt-2 max-w-xs text-xs italic leading-relaxed text-[#5E4B3B]">
-                              {item.voiceTranscriptPreview}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      <MemoryMedia key={item.id} item={item} interactive={interactive} />
                     </div>
 
                     <div className="mt-5 flex items-center justify-between text-xs text-[#78614A]">
@@ -301,7 +264,8 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                         {item.title}
                       </h2>
 
-                      <p className="mt-4 text-[15px] leading-relaxed text-[#3D3026]">
+                      <MemoryPeople item={item}/>
+                      <p className="mt-4 whitespace-pre-line text-[15px] leading-relaxed text-[#3D3026]">
                         {item.story}
                       </p>
 
@@ -472,24 +436,12 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
           <div className="mobile-memory-sheet">
             <div className="mobile-memory-meta">
               <span>{current.dateLabel}</span>
-              <span><MapPin size={13} /> {current.location}</span>
+              {current.location && <span><MapPin size={13} /> {current.location}</span>}
             </div>
             <div className="mobile-memory-scroll" key={current.id}>
-              {current.coverImageUrl ? (
-                <figure className="mobile-memory-photo">
-                  <img src={current.coverImageUrl} alt={current.title} loading="lazy" decoding="async" />
-                  <figcaption>Captured by {current.authorName}</figcaption>
-                </figure>
-              ) : (
-                <div className="mobile-memory-voice">
-                  <button type="button" onClick={() => setPlayingVoice(v => !v)} aria-label={playingVoice ? 'Pause voice story' : 'Play voice story'}>
-                    {playingVoice ? <Pause size={22} /> : <Play size={22} />}
-                  </button>
-                  <span>{playingVoice ? 'Playing voice memory…' : 'Listen to spoken memory'}</span>
-                  {current.voiceTranscriptPreview && <small>{current.voiceTranscriptPreview}</small>}
-                </div>
-              )}
+              <MemoryMedia key={current.id} item={current} />
               <h2>{current.title}</h2>
+              <MemoryPeople item={current}/>
               <p className="mobile-memory-story">{current.story}</p>
               <div className="mobile-memory-notes">
                 <p>Margin notes ({current.notes.length})</p>
@@ -551,35 +503,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                     className="w-full rounded-[18px] border-[10px] border-[#5D3C24] bg-[#452B19] p-3 shadow-[0_26px_60px_rgba(0,0,0,0.6),inset_0_0_0_2px_#C69858]"
                   >
                     <div className="rounded-[8px] bg-[#F5ECD9] p-4 text-[#2A211B] shadow-inner sm:p-6">
-                      {current.coverImageUrl ? (
-                        <img
-                          src={current.coverImageUrl}
-                          alt={current.title}
-                          loading="lazy"
-                          decoding="async"
-                          className="aspect-[16/10] w-full rounded-[4px] object-cover shadow-md"
-                        />
-                      ) : (
-                        <div className="flex aspect-[16/10] flex-col items-center justify-center rounded-[4px] bg-[#EAE0C8] p-6 text-center">
-                          <button
-                            type="button"
-                            onClick={() => setPlayingVoice((v) => !v)}
-                            className="flex h-16 w-16 cursor-pointer items-center justify-center rounded-full bg-[#7A3F23] text-white shadow-lg"
-                          >
-                            {playingVoice ? (
-                              <Pause className="h-7 w-7" />
-                            ) : (
-                              <Play className="ml-1 h-7 w-7" />
-                            )}
-                          </button>
-                          <p className="mt-3 font-display text-lg">
-                            {playingVoice ? 'Playing Voice Story…' : 'Voice Memory Portrait'}
-                          </p>
-                          <p className="mt-1 max-w-md text-xs italic text-[#5E4B3B]">
-                            {current.voiceTranscriptPreview}
-                          </p>
-                        </div>
-                      )}
+                      <MemoryMedia key={current.id} item={current} interactive={!frameFlipped} />
                     </div>
                   </div>
 
@@ -599,13 +523,14 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                         <h3 className="font-display mt-2 text-2xl font-medium text-[#241A13]">
                           {current.title}
                         </h3>
-                        <p className="mt-3 text-sm leading-relaxed text-[#3D3026]">
+                        <MemoryPeople item={current}/>
+                        <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#3D3026]">
                           {current.story}
                         </p>
                       </div>
                       <div className="mt-4 flex items-center justify-between border-t border-[#D4C3A8] pt-3 text-xs text-[#6B5847]">
                         <span>
-                          {current.location} · Shared by {current.authorName}
+                          {current.location && current.location + ' · '}Shared by {current.authorName}
                         </span>
                         <button
                           type="button"
@@ -627,7 +552,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
               <div>
                 <p className="font-display text-sm font-medium text-[#FFE6C2]">{current.title}</p>
                 <p className="text-[11px] text-[#E6D9CA]/80">
-                  {current.dateLabel} · {current.location}
+                  {current.dateLabel}{current.location && ' · ' + current.location}
                 </p>
               </div>
               <button
@@ -636,7 +561,7 @@ export const MemoryExhibit: React.FC<MemoryExhibitProps> = ({
                 className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#F3B670]/45 bg-[#E69D52]/20 px-3 text-xs font-medium text-[#FFE6C2] hover:bg-[#E69D52]/35"
               >
                 <RotateCw className="h-3.5 w-3.5" />
-                {frameFlipped ? 'Flip to Photo' : 'Flip Frame for Story'}
+                {frameFlipped ? 'Flip to front' : 'Flip Frame for Story'}
               </button>
             </div>
           </div>

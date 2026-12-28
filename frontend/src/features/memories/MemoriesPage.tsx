@@ -8,12 +8,12 @@ import {
   ArrowLeft,
   BookOpen,
   ChevronRight,
-  Mic,
   Plus,
   Search,
   X,
 } from 'lucide-react';
-import { familyService, publishEntry, respond } from '@/services/familyService';
+import { familyService, respond } from '@/services/familyService';
+import { MemoryEditor, collections } from './MemoryEditor';
 import { Button } from '@/components/ui/Button';
 import { CardGridSkeleton } from '@/components/feedback/Skeleton';
 import { EmptyState } from '@/components/feedback/EmptyState';
@@ -26,10 +26,7 @@ const MemoryExhibit = React.lazy(() => import('./MemoryExhibit').then(m => ({ de
 
 const CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'all', label: 'All Archive' },
-  { id: 'milestones', label: 'Milestones' },
-  { id: 'voice_stories', label: 'Voice Stories' },
-  { id: 'recipes', label: 'Family Recipes' },
-  { id: 'travel', label: 'Journeys' },
+  ...collections.map(([id, label]) => ({id, label})),
 ];
 
 const YEAR_META: Record<number, { subtitle: string }> = {
@@ -63,12 +60,7 @@ export const MemoriesPage: React.FC = () => {
   const [search, setSearch] = React.useState('');
   const [createOpen, setCreateOpen] = React.useState(false);
 
-  // Create form state
-  const [newTitle, setNewTitle] = React.useState('');
-  const [newLocation, setNewLocation] = React.useState('Pune, India');
-  const [newCategory, setNewCategory] =
-    React.useState<Exclude<MemoryCategory, 'all'>>('milestones');
-  const [newStory, setNewStory] = React.useState('');
+  const [editing, setEditing] = React.useState<MemoryItem>();
 
   // Apply deep links from search without clearing notes or newly added memories.
   React.useEffect(() => {
@@ -116,6 +108,8 @@ export const MemoriesPage: React.FC = () => {
         m.title.toLowerCase().includes(q) ||
         m.story.toLowerCase().includes(q) ||
         m.location.toLowerCase().includes(q) ||
+        m.people?.some(person => person.toLowerCase().includes(q)) ||
+        m.files?.some(file => (file.name + ' ' + (file.caption ?? '')).toLowerCase().includes(q)) ||
         String(m.year).includes(q);
       return catOk && yearOk && searchOk;
     });
@@ -177,44 +171,16 @@ export const MemoriesPage: React.FC = () => {
     pushToast('Sent appreciation to this memory.', 'success');
   };
 
-  const handleCreateMemory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTitle.trim() || !newStory.trim()) return;
-    const item: MemoryItem = {
-      id: `mem-${Date.now()}`,
-      title: newTitle.trim(),
-      story: newStory.trim(),
-      category: newCategory,
-      dateLabel: new Date().toISOString().slice(0, 10),
-      year: new Date().getUTCFullYear(),
-      location: newLocation.trim() || 'Home',
-      authorId: self,
-      authorName: home?.user.name || (home ? 'You' : 'Aarav'),
-      featuredMemberIds: [self],
-      mediaType: newCategory === 'voice_stories' ? 'voice_story' : 'single_photo',
-      coverImageUrl:
-        home || newCategory === 'voice_stories'
-          ? undefined
-          : 'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1000&q=80',
-      savedForOffline: !home,
-      reactionsCount: 0,
-      notes: [],
-    };
-    try {
-      if (home) {
-        const { title, story, location } = item;
-        item.id = (await publishEntry('memories', item.category, item.dateLabel, { title, story, location })).id;
-      } else await familyService.saveMemoryOffline(item);
-    } catch { pushToast('Could not save this memory. Your draft is still here.', 'warning'); return; }
-    setMemories((prev) => [item, ...prev]);
+  function saved(item: MemoryItem) {
+    setMemories(prev => [item, ...prev.filter(m => m.id !== item.id)]);
     setCreateOpen(false);
+    setEditing(undefined);
     setSelectedYear(item.year);
     setCategory('all');
     setSearch('');
-    setNewTitle('');
-    setNewStory('');
-    pushToast('Memory preserved in Our Family Museum.', 'success');
-  };
+    if (memoryId && memoryId !== item.id) navigate('/memories?memory=' + item.id, { replace: true });
+    pushToast(editing ? 'Memory updated.' : 'Memory saved to your family album.', 'success');
+  }
 
   return (
     <div className="memories-room animate-calm-enter mx-auto max-w-6xl px-4 pb-8 sm:px-8 lg:px-10">
@@ -332,7 +298,7 @@ export const MemoriesPage: React.FC = () => {
                     />
                   ) : (
                     <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--accent-terracotta)]/15">
-                      <Mic className="h-6 w-6 text-[var(--accent-terracotta)]" />
+                      <BookOpen className="h-6 w-6 text-[var(--accent-terracotta)]" />
                     </div>
                   )}
 
@@ -424,6 +390,8 @@ export const MemoriesPage: React.FC = () => {
               <React.Suspense fallback={<p role="status">Opening the album…</p>}>
               <MemoryExhibit key={key}
                 memories={filtered}
+                canEdit={item => item.authorId === self && (home ? !!item.version : !!item.files)}
+                onEdit={item => { setEditing(item); setCreateOpen(true); }}
                 initialIndex={Math.max(0, filtered.findIndex(memory => memory.id === memoryId))}
                 onToggleOffline={toggleOfflineSave}
                 onAddNote={handleAddNote}
@@ -435,104 +403,8 @@ export const MemoriesPage: React.FC = () => {
         )}
       </div>
 
-      {/* Preserve a Memory Modal */}
-      {createOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Preserve a new memory"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
-        >
-          <form
-            onSubmit={handleCreateMemory}
-            className="w-full max-w-lg rounded-[var(--radius-lg)] bg-[var(--room-paper)] p-6 text-[#1E1B18] shadow-[var(--shadow-elevated)]"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-2xl font-medium">Preserve a Memory</h2>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setCreateOpen(false)}
-                className="rounded-full p-2 text-[#787067] hover:bg-[var(--room-muted)]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              <div>
-                <label htmlFor="mem-title" className="block text-xs font-medium text-[#544D46]">
-                  Title
-                </label>
-                <input
-                  id="mem-title"
-                  required
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="e.g. Diwali lanterns on the terrace"
-                  className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-black/15 bg-white px-3 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="mem-cat" className="block text-xs font-medium text-[#544D46]">
-                    Collection
-                  </label>
-                  <select
-                    id="mem-cat"
-                    value={newCategory}
-                    onChange={(e) =>
-                      setNewCategory(e.target.value as Exclude<MemoryCategory, 'all'>)
-                    }
-                    className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-black/15 bg-white px-3 text-sm"
-                  >
-                    <option value="milestones">Milestones</option>
-                    <option value="voice_stories">Voice Stories</option>
-                    <option value="recipes">Family Recipes</option>
-                    <option value="travel">Journeys</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="mem-loc" className="block text-xs font-medium text-[#544D46]">
-                    Location
-                  </label>
-                  <input
-                    id="mem-loc"
-                    value={newLocation}
-                    onChange={(e) => setNewLocation(e.target.value)}
-                    className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-black/15 bg-white px-3 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="mem-story" className="block text-xs font-medium text-[#544D46]">
-                  Story
-                </label>
-                <textarea
-                  id="mem-story"
-                  required
-                  rows={4}
-                  value={newStory}
-                  onChange={(e) => setNewStory(e.target.value)}
-                  placeholder="Write what happened, who was there, and why it matters…"
-                  className="mt-1 w-full rounded-[var(--radius-md)] border border-black/15 bg-white p-3 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setCreateOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary">
-                Save to Archive
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
+      {createOpen && <MemoryEditor original={editing} saved={saved}
+        close={() => { setCreateOpen(false); setEditing(undefined); }} />}
     </div>
   );
 };

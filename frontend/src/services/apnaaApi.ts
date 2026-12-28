@@ -282,6 +282,9 @@ export const apnaaApi = {
     section: 'memories' | 'activities' | 'events',
     body: { kind: string; day: string; protocol: 'mls10'; ciphertext: string; attachment_ids?: string[] },
   ) => request<EntryView>(`families/${encodeURIComponent(familyId)}/${section}`, body),
+  editMemory: (id: string, body: Envelope & {version: number; kind: string; day: string; attachment_ids: string[]}) =>
+    request<EntryView>('memories/' + encodeURIComponent(id), body, 'PATCH'),
+  downloadMedia: (id: string) => request<UploadGrant>('media/' + encodeURIComponent(id) + '/download-authorisation', {}),
   respond: (section: Section, id: string, ciphertext: string) =>
     request<string>(section + '/' + encodeURIComponent(id) + '/responses', { protocol: 'mls10', ciphertext }),
   responses: (section: Section, id: string) =>
@@ -401,7 +404,7 @@ export class EncryptedQueue extends Dexie {
   }
 
   async resumeMedia(id: string) {
-    return navigator.locks.request('apnaa-upload-' + id, async () => {
+    const resume = async () => {
       const upload = await this.uploads.get(id);
       if (!upload) throw new Error('unknown_upload');
       const count = Math.ceil(upload.encrypted.size / (5 * 1024 * 1024));
@@ -437,7 +440,8 @@ export class EncryptedQueue extends Dexie {
         await this.uploads.put(upload);
       }
       return upload.parts;
-    });
+    };
+    return navigator.locks ? navigator.locks.request('apnaa-upload-' + id, resume) : resume();
   }
 
   // Invoke after the encrypted manifest has its own durable server acknowledgement.

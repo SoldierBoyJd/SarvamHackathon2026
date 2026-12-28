@@ -15,6 +15,7 @@ class FamilyDatabase extends Dexie {
   messages!: Table<ChatMessage, string>;
   outboundQueue!: Table<OutboundQueueRecord, string>;
   offlineMemories!: Table<MemoryItem, string>;
+  encryptedMedia!: Table<{ key: string; memory: string; bytes: Blob }, string>;
 
   constructor() {
     super('family_space_local_db');
@@ -23,6 +24,7 @@ class FamilyDatabase extends Dexie {
       outboundQueue: 'id, conversationId, messageId, status, createdAt',
       offlineMemories: 'id, category, year, savedForOffline',
     });
+    this.version(2).stores({ encryptedMedia: 'key, memory' });
   }
 }
 

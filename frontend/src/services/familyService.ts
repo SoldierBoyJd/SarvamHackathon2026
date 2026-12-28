@@ -1,5 +1,6 @@
 import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
+import { cacheMemoryMedia, memoryKind, readFiles } from './memoryMedia';
 import { EncryptedQueue, type EntryView, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
   MOCK_ACTIVITIES,
@@ -250,12 +251,18 @@ export const familyService = {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
         let title = 'Family Memory';
         let story = plain === e.ciphertext ? 'Unavailable on this device' : plain;
-        let location = 'Family Home';
+        let location = '';
+        let files: NonNullable<MemoryItem['files']> = [];
+        let people: string[] = [];
+        let featuredMemberIds = [e.author_id];
         try {
-          const parsed = JSON.parse(plain) as { title?: string; story?: string; location?: string };
-          if (parsed.title) title = parsed.title;
-          if (parsed.story) story = parsed.story;
-          if (parsed.location) location = parsed.location;
+          const parsed = JSON.parse(plain) as Partial<MemoryItem>;
+          if (typeof parsed.title === 'string') title = parsed.title;
+          if (typeof parsed.story === 'string') story = parsed.story;
+          if (typeof parsed.location === 'string') location = parsed.location;
+          if (Array.isArray(parsed.people)) people = parsed.people.filter(p => typeof p === 'string');
+          if (Array.isArray(parsed.featuredMemberIds)) featuredMemberIds = parsed.featuredMemberIds.filter(p => typeof p === 'string');
+          files = readFiles(parsed.files, e);
         } catch { /* fallback */ }
         const responses = await readResponses('memories', e);
         const year = Number(e.day.slice(0, 4)) || new Date().getFullYear();
@@ -269,8 +276,10 @@ export const familyService = {
           location,
           authorId: e.author_id,
           authorName: e.author_id === ctx.userId ? ctx.userName || 'You' : 'Family Member',
-          featuredMemberIds: [e.author_id],
-          mediaType: 'single_photo',
+          featuredMemberIds, people, files,
+          version: plain === e.ciphertext ? undefined : e.version,
+          mediaType: memoryKind(files),
+          coverImageUrl: files[0]?.thumbnail,
           savedForOffline: !!localStorage.getItem(offlineKey(ctx.userId, ctx.familyId, e.id)),
           reactionsCount: responses.filter(r => r.text === '').length,
           notes: responses.filter(r => r.text).map(r => ({
@@ -288,6 +297,7 @@ export const familyService = {
     }
     const ctx = await ensureLiveContext();
     const key = offlineKey(ctx.userId, ctx.familyId, memory.id);
+    await cacheMemoryMedia(memory, key);
     if (!memory.savedForOffline) localStorage.removeItem(key);
     else localStorage.setItem(key, await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(memory)));
   },

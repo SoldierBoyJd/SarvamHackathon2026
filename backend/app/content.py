@@ -34,6 +34,7 @@ class Edit(Envelope):
     version: int = Field(ge=1)
     day: date
     kind: str = Field(max_length=32)
+    attachment_ids: list[UUID] | None = Field(default=None, max_length=20)
 
 
 class View(Draft):
@@ -113,12 +114,7 @@ async def templates(s: Auth) -> list[str]:
     return data
 
 
-@router.post("/families/{fid}/{section}", status_code=201)
-async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> View:
-    bound(s)
-    await permit(db, fid, s.user_id)
-    check(body.kind in kinds[section], 422, "kind")
-    ids = body.attachment_ids
+async def validate_media(db, fid, ids):
     if ids:
         valid = await db.scalars(
             select(Attachment.id).where(
@@ -126,6 +122,15 @@ async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> V
             )
         )
         check(len(valid.all()) == len(ids), 422, "invalid_media")
+
+
+@router.post("/families/{fid}/{section}", status_code=201)
+async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> View:
+    bound(s)
+    await permit(db, fid, s.user_id)
+    check(body.kind in kinds[section], 422, "kind")
+    ids = body.attachment_ids
+    await validate_media(db, fid, ids)
     e = Entry(family_id=fid, author_id=s.user_id, section=section, kind=body.kind, day=body.day)
     db.add(e)
     await db.flush()
@@ -160,6 +165,10 @@ async def edit(section: Section, eid: UUID, body: Edit, s: Auth, db: DB) -> View
     check(e.author_id == s.user_id)
     check(e.version == body.version and not e.completed_at, 409, "stale")
     check(body.kind in kinds[section], 422, "kind")
+    if body.attachment_ids is not None:
+        await validate_media(db, e.family_id, body.attachment_ids)
+        await db.execute(sql_delete(Link).where(Link.entry_id == eid))
+        db.add_all(Link(entry_id=eid, attachment_id=aid) for aid in body.attachment_ids)
     e.day, e.kind = body.day, body.kind
     e.version += 1
     db.add(Revision(entry_id=e.id, version=e.version, ciphertext=body.ciphertext))

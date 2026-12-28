@@ -97,6 +97,18 @@ export type MemoryCategory =
   | 'everyday'
   | 'travel';
 
+export interface MemoryFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  caption?: string;
+  thumbnail?: string;
+  // Local drafts and demo memories only. Live attachments use encrypted parts.
+  blob?: Blob;
+  remote?: { parts: string[]; key: string; iv: string };
+}
+
 export interface MemoryItem {
   id: string;
   title: string;
@@ -108,7 +120,10 @@ export interface MemoryItem {
   authorId: string;
   authorName: string;
   featuredMemberIds: string[];
-  mediaType: 'photo_essay' | 'voice_story' | 'single_photo' | 'recipe';
+  mediaType: 'photo_essay' | 'voice_story' | 'single_photo' | 'recipe' | 'story' | 'video' | 'file';
+  version?: number;
+  files?: MemoryFile[];
+  people?: string[];
   coverImageUrl?: string;
   galleryUrls?: string[];
   voiceDurationSeconds?: number;
