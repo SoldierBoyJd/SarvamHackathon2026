@@ -41,6 +41,12 @@ details.invite-ui { display:block; margin-top:16px }
 .invite-ui :is(button,a):active { transform:scale(.98) }
 .invite-ui button:disabled { opacity:.62; cursor:not-allowed }
 .invite-ui :is(button.invite-main,button[aria-pressed=true]) { background:var(--seal); color:var(--contrast) }
+.invite-ui button.family-danger { background:#982f24; color:#fff8ef; border-color:transparent }
+.invite-ui button.family-danger:hover { background:#80261c }
+.invite-ui .family-delete { padding-top:16px; border-top:1px solid var(--edge) }
+.invite-ui .family-delete button { color:#a43323; border-color:currentColor }
+[data-theme=dark] .invite-ui .family-delete button { color:#ffac97 }
+.invite-ui [role=alert] { font-weight:650 }
 .invite-ui svg { flex:none; width:18px; height:18px }
 .invite-tabs,.invite-line,.invite-choice { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between }
 .invite-tabs button { flex:1 1 auto }

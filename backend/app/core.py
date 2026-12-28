@@ -95,6 +95,10 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 async def transaction():
     async with sessions.begin() as db:
         yield db
+    if users := db.info.get("directory_updates"):
+        from .realtime import notify
+
+        notify(users, None, {"type": "families"})
     if users := db.info.get("home_updates"):
         from .realtime import notify
 

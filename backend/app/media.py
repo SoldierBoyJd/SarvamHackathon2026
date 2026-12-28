@@ -1,10 +1,11 @@
+import logging
 from functools import lru_cache
 from uuid import UUID
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import Field
 
@@ -58,6 +59,22 @@ class Grant(Input):
 
 def params(a):
     return {"Bucket": cfg.r2_bucket, "Key": f"private/{a.family_id}/{a.id}"}
+
+
+def delete_objects(fid, attachment_ids):
+    """Run after commit. Only remove objects identified in the deleted home's records."""
+    for offset in range(0, len(attachment_ids), 1000):
+        batch = attachment_ids[offset : offset + 1000]
+        try:
+            result = client().delete_objects(
+                Bucket=cfg.r2_bucket,
+                Delete={"Objects": [{"Key": f"private/{fid}/{aid}"} for aid in batch]},
+            )
+            if not result.get("Errors"):
+                continue
+        except (BotoCoreError, ClientError, HTTPException):
+            pass
+        logging.getLogger("uvicorn.error").warning("family_media_cleanup_failed family=%s", fid)
 
 
 def sign(a, put):

@@ -44,7 +44,7 @@ interface Management {
 }
 interface UploadGrant { id: string; url: string; headers: Record<string, string> }
 interface UploadProgress { id: string; encrypted: Blob; parts: string[]; current?: string }
-export interface Member extends Profile { relationship?: string; role: 'owner' | 'administrator' | 'member' }
+export interface Member extends Profile { relationship?: string | null; role: 'owner' | 'administrator' | 'member' }
 export interface Chat {
   id: string;
   family_id: string;
@@ -202,7 +202,14 @@ export const apnaaApi = {
   logout: () => request<boolean>('auth/logout', {}),
   families: () => allPages<Profile>('families'),
   createFamily: (name: string) => request<Profile>('families', { name }),
-  members: (id: string) => request<Member[]>('families/' + encodeURIComponent(id) + '/members'),
+  renameFamily: (id: string, name: string) =>
+    request<Profile>('families/' + encodeURIComponent(id), { name }, 'PATCH'),
+  deleteFamily: (id: string) => request<boolean>('families/' + encodeURIComponent(id), undefined, 'DELETE'),
+  members: (id: string) => allPages<Member>('families/' + encodeURIComponent(id) + '/members'),
+  setRelationship: (id: string, uid: string, relationship: string | null) =>
+    request<boolean>(`families/${encodeURIComponent(id)}/members/${encodeURIComponent(uid)}`, { relationship }, 'PATCH'),
+  removeMember: (id: string, uid: string) =>
+    request<boolean>(`families/${encodeURIComponent(id)}/members/${encodeURIComponent(uid)}`, undefined, 'DELETE'),
   invitations: () => allPages<InvitationRecord & { family_name?: string }>('invitations'),
   decideInvitation: (invitationId: string, decision: 'accept' | 'reject' | 'revoke') =>
     request<InvitationRecord>(`invitations/${encodeURIComponent(invitationId)}/${decision}`, {}),

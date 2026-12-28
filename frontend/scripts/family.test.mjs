@@ -40,6 +40,37 @@ test('empty accounts never create a default family and switching changes the act
   }
 });
 
+test('family management keeps permissions separate from labels and scopes changes to this home', async () => {
+  api.selectFamily(user, 'garden');
+  stub(path => {
+    assert.equal(path, 'families/garden/members');
+    return [
+      { ...user, role: 'owner', relationship: 'Mom' },
+      { id: 'second', name: 'Test B', role: 'member', relationship: 'Family Owner' },
+    ];
+  });
+  const [owner, member] = await familyService.getMembers();
+  assert.equal(owner.familyRole, 'owner');
+  assert.equal(owner.relationshipLabel, 'Mom');
+  assert.equal(member.familyRole, 'member');
+  const changes = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(init.headers['X-Apnaa'], '1');
+    changes.push([init.method, url, init.body && JSON.parse(init.body)]);
+    return Response.json(true);
+  };
+  await api.apnaaApi.renameFamily('garden', 'Our home');
+  await api.apnaaApi.setRelationship('garden', 'second', 'Sister');
+  await api.apnaaApi.removeMember('garden', 'second');
+  await api.apnaaApi.deleteFamily('garden');
+  assert.deepEqual(changes, [
+    ['PATCH', '/api/v1/families/garden', { name: 'Our home' }],
+    ['PATCH', '/api/v1/families/garden/members/second', { relationship: 'Sister' }],
+    ['DELETE', '/api/v1/families/garden/members/second', undefined],
+    ['DELETE', '/api/v1/families/garden', undefined],
+  ]);
+});
+
 test('only the selected person is contacted', async () => {
   api.selectFamily(user, 'home');
   stub((path, body) => {

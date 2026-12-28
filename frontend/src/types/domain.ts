@@ -22,6 +22,8 @@ export interface FamilyMember {
   name: string;
   preferredName: string;
   relationshipLabel: string;
+  familyRole?: 'owner' | 'administrator' | 'member';
+  relationship?: string | null;
   role: MemberRole;
   city: string;
   country: string;

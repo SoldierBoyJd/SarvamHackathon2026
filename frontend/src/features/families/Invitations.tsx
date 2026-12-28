@@ -33,16 +33,16 @@ function useAction() {
   return { busy, notice, say, run };
 }
 
-export function InvitationModal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function InvitationModal({ title, close, children, busy }: { title: string; close: () => void; children: ReactNode; busy?: boolean }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = box.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog className="apnaa-letter" ref={box} aria-label={title} onCancel={close}>
+  return <dialog className="apnaa-letter" ref={box} aria-label={title} onCancel={event => busy ? event.preventDefault() : close()}>
     <div className="letter-sheet">
-      <button type="button" className="letter-x" onClick={close} aria-label="Close"><X /></button>
+      <button type="button" className="letter-x" onClick={close} disabled={busy} aria-label="Close"><X /></button>
       <div className="letter-mark"><Sprout size={24} /></div>
       <h2>{title}</h2>
       {children}

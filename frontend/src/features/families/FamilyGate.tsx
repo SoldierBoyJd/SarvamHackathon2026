@@ -16,8 +16,13 @@ import { ThemeSwitch } from '@/components/navigation/FamilySidebar';
 import './familyGate.css';
 
 type Directory = { user: Account; families: Profile[]; active?: Profile };
-type OpenFamily = (id: string) => void;
-const Home = createContext<(Directory & { active: Profile; openFamily: OpenFamily; onSaved: (u: Account)=>void }) | null>(null);
+type OpenFamily = (id?: string) => void;
+const Home = createContext<(Directory & {
+  active: Profile;
+  openFamily: OpenFamily;
+  onSaved: (u: Account) => void;
+  onRenamed: (family: Profile) => void;
+}) | null>(null);
 export const useFamilyHome = () => useContext(Home);
 
 export function FamilyGate({ children }: { children: ReactNode }) {
@@ -62,6 +67,19 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     let ws: WebSocket | undefined;
     let timer: number;
     let delay = 1500;
+    let reconnecting = false;
+    let refresh = 0;
+    async function refreshDirectory() {
+      const version = ++refresh;
+      const families = await apnaaApi.families();
+      if (disposed || version !== refresh) return;
+      const active = families.find(f => f.id === directory?.active?.id);
+      if (directory?.active && !active) {
+        openFamily();
+        return;
+      }
+      setDirectory(prev => prev && { ...prev, families, active });
+    }
     function recover() {
       if (!disposed && directory?.active && !useCallStore.getState().session)
         void useCallStore.getState().handleCallEvent();
@@ -93,10 +111,14 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         if (disposed) return;
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
-        ws.onclose = retry;
+        ws.onclose = () => { reconnecting = true; retry(); };
         ws.onopen = () => {
           if (disposed) return;
           delay = 1500;
+          if (reconnecting) {
+            void refreshDirectory().catch(() => undefined);
+            void queries.invalidateQueries({ queryKey: ['members'] });
+          }
           recover();
           void queries.invalidateQueries({ queryKey: ['messages'] });
           void queries.invalidateQueries({ queryKey: ['conversations'] });
@@ -104,8 +126,9 @@ export function FamilyGate({ children }: { children: ReactNode }) {
         ws.onmessage = event => {
           if (disposed) return;
           const msg = JSON.parse(event.data);
+          if (msg.type === 'families') void refreshDirectory().catch(() => undefined);
           if (msg.type === 'invitations') {
-            for (const key of ['requests','invitations','manage','members']) {
+            for (const key of ['requests','invitations','manage','members','conversations']) {
               void queries.invalidateQueries({ queryKey: [key] });
             }
             if (directory?.active) void syncFamilyKeys().catch(() => undefined);
@@ -146,7 +169,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
       ws?.close();
       useCallStore.getState().endCall();
     };
-  }, [directory?.user.id, directory?.active, queries]);
+  }, [directory?.user.id, directory?.active?.id, queries]);
 
   const [failed, setFailed] = useState(false);
 
@@ -182,6 +205,13 @@ export function FamilyGate({ children }: { children: ReactNode }) {
   const [token, setToken] = useState(pendingInvite);
   function dismiss() { setReviewed(true); rememberInvite(''); setToken(''); }
   function onSaved(user: Account) { setDirectory(prev => prev && { ...prev, user }); }
+  function onRenamed(family: Profile) {
+    setDirectory(prev => prev && {
+      ...prev,
+      families: prev.families.map(f => f.id === family.id ? family : f),
+      active: prev.active?.id === family.id ? family : prev.active,
+    });
+  }
   const { data: statuses } = useQuery({
     queryKey: ['requests', directory?.user.id], queryFn: apnaaApi.requests, enabled: !!directory,
     refetchInterval: 30000,
@@ -207,7 +237,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     </div></section>
   </main>;
   if (directory?.active) {
-    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, openFamily, onSaved }}>
+    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, openFamily, onSaved, onRenamed }}>
       {children}
     </Home.Provider>;
   }

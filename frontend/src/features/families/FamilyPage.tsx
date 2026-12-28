@@ -8,8 +8,11 @@ import {
   Clock,
   Globe,
   MessageCircle,
+  Pencil,
   Phone,
+  Settings,
   Shield,
+  UserMinus,
   UserPlus,
   Video,
 } from 'lucide-react';
@@ -23,6 +26,7 @@ import { Button } from '@/components/ui/Button';
 import { useCallStore } from '@/features/calls/callStore';
 import { useToastStore } from '@/components/feedback/Toast';
 import type { FamilyMember, MemberRole } from '@/types/domain';
+import { FamilyManagement, type FamilyAction } from './FamilyManagement';
 
 const ROLE_LABELS: Record<MemberRole, string> = {
   elder: 'Family Elder',
@@ -56,6 +60,7 @@ export const FamilyPage: React.FC = () => {
 
   const [selectedMemberId, setSelectedMemberId] = React.useState<string | null>(null);
   const [panel, setPanel] = React.useState<'create'|'invite'>();
+  const [action, setAction] = React.useState<FamilyAction>();
   const [tab, setTab] = React.useState<'members'|'invitations'|'requests'>(() =>
     location.search.includes('invite=') ? 'invitations' : 'members');
   const live = isLiveSession();
@@ -92,20 +97,25 @@ export const FamilyPage: React.FC = () => {
     { label: 'Siblings & Partners', list: younger },
   ].filter((g) => g.list.length > 0);
 
-  const admin = !!home && members.some(m => m.id === selfId && m.role === 'guardian');
+  const myRole = home && members.find(m => m.id === selfId)?.familyRole;
+  const owner = myRole === 'owner';
+  const admin = owner || myRole === 'administrator';
+  const canRemove = selectedMember && selectedMember.id !== selfId &&
+    (selectedMember.familyRole === 'member' ? admin : selectedMember.familyRole === 'administrator' && owner);
   const pending = useQuery({ queryKey: ['manage', home?.active.id], queryFn: () => apnaaApi.manage(home!.active.id),
     enabled: admin, refetchInterval: 30000 });
   return (
     <div className="animate-calm-enter mx-auto max-w-6xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Family constellation" title={home?.active.name ?? BRAND.defaultFamilyName}
-        description={live ? `${members.length} family members` : `${members.length} family members across ${BRAND.defaultFamilyOrigin}`}>
-        {admin && <Button
-          variant="primary"
-          icon={<UserPlus className="h-4 w-4" />}
-          onClick={() => setPanel('invite')}
-        >
-          Invite Family Member
-        </Button>}
+        description={live ? `${members.length} family member${members.length === 1 ? '' : 's'}` : `${members.length} family members across ${BRAND.defaultFamilyOrigin}`}>
+        {admin && <div className="family-actions flex flex-wrap gap-2">
+          <Button variant="primary" icon={<UserPlus size={16} />} onClick={() => setPanel('invite')}>
+            Invite Family Member
+          </Button>
+          <Button icon={<Settings size={16} />} onClick={() => setAction({ kind: 'manage' })}>
+            Manage family
+          </Button>
+        </div>}
       </RoomIntro>
 
       <div className="mt-7 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -241,7 +251,7 @@ export const FamilyPage: React.FC = () => {
                     isOnline={selectedMember.isOnline}
                     showStatus
                   />
-                  <div>
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
                     <p className="text-[11px] font-semibold tracking-wider text-[var(--accent-terracotta)] uppercase">
                       {selectedMember.relationshipLabel}
                     </p>
@@ -272,7 +282,9 @@ export const FamilyPage: React.FC = () => {
                 <p className="flex items-center gap-2">
                   <Shield className="h-4 w-4 text-[#3B6654]" />
                   <span>
-                    {ROLE_LABELS[selectedMember.role]} · {selectedMember.verifiedDeviceCount} verified
+                    {selectedMember.familyRole === 'owner' ? 'Family Owner' :
+                      selectedMember.familyRole === 'administrator' ? 'Administrator' :
+                      ROLE_LABELS[selectedMember.role]} · {selectedMember.verifiedDeviceCount} verified
                     device{selectedMember.verifiedDeviceCount > 1 ? 's' : ''}
                   </span>
                 </p>
@@ -328,11 +340,24 @@ export const FamilyPage: React.FC = () => {
                   </Button>
                 </div>
               )}
+              {(owner || canRemove) && (
+                <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--room-accent)]/60 pt-4">
+                  {owner && <Button size="sm" className="flex-auto" icon={<Pencil size={15} />}
+                    onClick={() => setAction({ kind: 'relationship', member: selectedMember })}>
+                    Edit relationship
+                  </Button>}
+                  {canRemove && <Button size="sm" variant="danger" className="flex-auto" icon={<UserMinus size={16} />}
+                    onClick={() => setAction({ kind: 'remove', member: selectedMember })}>
+                    Remove member
+                  </Button>}
+                </div>
+              )}
             </div>
           </aside>
         )}
         </>}
       </div>
+      {home && action && <FamilyManagement action={action} owner={owner} close={() => setAction(undefined)} />}
       {home && panel && <InvitationModal title={panel === 'invite' ? 'Invite to ' + home.active.name : 'Create a family home'} close={() => setPanel(undefined)}>
         {panel === 'invite' ? <InviteSomeone family={home.active} /> :
           <div className="auth-content"><Onboarding additional user={home.user} openFamily={home.openFamily} /></div>}
