@@ -1,4 +1,5 @@
 import { useFamilyHome } from '@/features/families/FamilyGate';
+import { VoiceTranslation } from '@/features/translation/VoiceTranslation';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -243,6 +244,7 @@ export const ActivitiesPage: React.FC = () => {
                       </div>
                       {resp.photoUrl && <img src={resp.photoUrl} alt="Shared response" className="mt-3 max-h-72 rounded-lg" />}
                       {resp.voiceUrl && <audio controls src={resp.voiceUrl} className="mt-3 w-full" />}
+                      {resp.voiceUrl && home && <VoiceTranslation url={resp.voiceUrl} />}
                       <p className="mt-2 font-display text-xl leading-snug text-[var(--room-ink)]">
                         “{resp.answerText}”
                       </p>

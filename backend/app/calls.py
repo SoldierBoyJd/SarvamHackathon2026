@@ -10,10 +10,10 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import aliased
 
-from .auth import Auth, authenticate, cookie, digest
+from .auth import Auth, cookie, digest
 from .core import DB, Input, cfg, check, now, sessions
 from .devices import bound
 from .messages import access, audience
@@ -351,31 +351,31 @@ async def transition(
 peers = {}
 
 
+def active_binding(cid):
+    stamp = now()
+    return (
+        Device.id == Session.device_id,
+        CallSeat.call_id == cid,
+        CallSeat.user_id == Session.user_id,
+        Call.id == CallSeat.call_id,
+        Participant.conversation_id == Call.conversation_id,
+        Participant.user_id == Session.user_id,
+        Session.revoked.is_(False),
+        Session.expires > stamp,
+        Device.revoked_at.is_(None),
+        Device.user_id == Session.user_id,
+        CallSeat.device_id == Device.id,
+        CallSeat.state == "joined",
+        CallSeat.expires > stamp,
+        Call.expires > stamp,
+        Call.state == "active",
+    )
+
+
 async def authorized_pair(cid, uid, raw, dest, token):
     """Check both socket bindings in one snapshot instead of serial lookups per frame."""
-    stamp = now()
-    stmt = (
-        select(Session.user_id, Session.digest)
-        .join(Device, Device.id == Session.device_id)
-        .join(CallSeat, (CallSeat.call_id == cid) & (CallSeat.user_id == Session.user_id))
-        .join(Call, Call.id == CallSeat.call_id)
-        .join(
-            Participant,
-            (Participant.conversation_id == Call.conversation_id)
-            & (Participant.user_id == Session.user_id),
-        )
-        .where(
-            Session.digest.in_([digest(raw), digest(token)]),
-            Session.revoked.is_(False),
-            Session.expires > stamp,
-            Device.revoked_at.is_(None),
-            Device.user_id == Session.user_id,
-            CallSeat.device_id == Device.id,
-            CallSeat.state == "joined",
-            CallSeat.expires > stamp,
-            Call.expires > stamp,
-            Call.state == "active",
-        )
+    stmt = select(Session.user_id, Session.digest).where(
+        *active_binding(cid), Session.digest.in_([digest(raw), digest(token)])
     )
     async with sessions() as db:
         valid = set((await db.execute(stmt)).all())
@@ -384,17 +384,23 @@ async def authorized_pair(cid, uid, raw, dest, token):
 
 
 async def peer(raw, cid, renew=False):
+    # One conditional UPDATE checks the session, device, membership and leases
+    # together. A rejected or expired seat cannot be revived by a heartbeat.
+    conditions = (*active_binding(cid), Session.digest == digest(raw), has_live_peer())
+    if renew:
+        stmt = (
+            update(CallSeat)
+            .where(*conditions)
+            .values(expires=func.least(Call.expires, now() + LEASE))
+            .returning(CallSeat.user_id, Call.caller)
+            .execution_options(synchronize_session=False)
+        )
+    else:
+        stmt = select(CallSeat.user_id, Call.caller).where(*conditions)
     async with sessions.begin() as db:
-        s = await authenticate(db, raw)
-        call, seat = await authorized(db, s, cid, renew)
-        check(call.state == "active" and seat.state == "joined")
-        if renew:
-            people = await seats(db, cid)
-            check(
-                any(p.user_id != s.user_id and present(p) for p in people.values()), 409, "closed"
-            )
-            seat.expires = min(call.expires, now() + LEASE)
-        return s.user_id, call.caller
+        row = (await db.execute(stmt)).first()
+        check(row, 409, "closed")
+        return row
 
 
 async def send(socket, event):

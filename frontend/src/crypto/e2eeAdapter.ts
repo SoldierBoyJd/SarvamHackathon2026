@@ -86,8 +86,13 @@ function saveFamilyKeyMap(familyId: string, map: StoredFamilyKeys): void {
 let activeFamilyId = '';
 let inflightSync: Promise<boolean> | null = null;
 let publishedDeviceId = '';
+let lastExchange: { family: string; device: string; at: number } | undefined;
 
 export function setActiveEncryptionFamily(familyId: string | null) {
+  if (familyId !== activeFamilyId) {
+    lastExchange = undefined;
+    inflightSync = null;
+  }
   activeFamilyId = familyId ?? '';
 }
 
@@ -211,9 +216,13 @@ export async function syncFamilyKeys(force = false): Promise<boolean> {
   if (inflightSync && !force) return inflightSync;
   const job = (async () => {
     const ctx = await ensureLiveContext();
+    // A burst of page reads and sends can share the same successful exchange.
+    // Key notifications and failed decryptions bypass this short cooldown.
+    if (!force && lastExchange?.family === ctx.familyId && lastExchange.device === ctx.deviceId &&
+      Date.now() - lastExchange.at < 30000) return false;
     activeFamilyId = ctx.familyId;
     const ecdh = await getOrCreateEcdh();
-    if (publishedDeviceId !== ctx.deviceId || force) {
+    if (publishedDeviceId !== ctx.deviceId) {
       await apnaaApi.publishEncKey(ctx.deviceId, ecdh.pubStr);
       publishedDeviceId = ctx.deviceId;
     }
@@ -272,6 +281,7 @@ export async function syncFamilyKeys(force = false): Promise<boolean> {
     for (let i = 0; i < uploads.length; i += 50) {
       await apnaaApi.uploadKeyBoxes(ctx.familyId, uploads.slice(i, i + 50));
     }
+    lastExchange = { family: ctx.familyId, device: ctx.deviceId, at: Date.now() };
     return learnedNew;
   })();
   inflightSync = job;

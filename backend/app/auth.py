@@ -58,19 +58,19 @@ def verify(token):
 
 
 async def authenticate(db, raw):
-    session = await db.scalar(
-        select(Session).where(
-            Session.digest == digest(raw), Session.revoked.is_(False), Session.expires > now()
+    row = (
+        await db.execute(
+            select(Session, Device.user_id, Device.revoked_at)
+            .outerjoin(Device, Device.id == Session.device_id)
+            .where(
+                Session.digest == digest(raw), Session.revoked.is_(False), Session.expires > now()
+            )
         )
-    )
-    check(session, 401, "unauthenticated")
+    ).first()
+    check(row, 401, "unauthenticated")
+    session, owner, revoked = row
     if session.device_id:
-        device = await db.get(Device, session.device_id)
-        check(
-            device and not device.revoked_at and device.user_id == session.user_id,
-            401,
-            "device_revoked",
-        )
+        check(not revoked and owner == session.user_id, 401, "device_revoked")
     return session
 
 

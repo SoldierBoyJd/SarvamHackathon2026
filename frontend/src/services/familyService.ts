@@ -1,6 +1,6 @@
 import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
-import { EncryptedQueue, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
+import { EncryptedQueue, type EntryView, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
   MOCK_ACTIVITIES,
   MOCK_CONVERSATIONS,
@@ -37,8 +37,9 @@ export function daysUntil(date: string) {
   return Math.max(0, Math.round((Date.parse(date.slice(0, 10)) - today) / 86400000));
 }
 
-async function readResponses(section: Section, id: string) {
-  const rows = await apnaaApi.responses(section, id);
+async function readResponses(section: Section, entry: EntryView) {
+  if (entry.has_responses === false) return [];
+  const rows = entry.responses ?? await apnaaApi.responses(section, entry.id);
   return Promise.all(rows.map(async row => {
     const plain = await e2eeAdapter.decryptPayloadFromStorage(row.ciphertext);
     let value: { name?: string; text?: string; photoUrl?: string; voiceUrl?: string; attending?: boolean } = {};
@@ -256,7 +257,7 @@ export const familyService = {
           if (parsed.story) story = parsed.story;
           if (parsed.location) location = parsed.location;
         } catch { /* fallback */ }
-        const responses = e.has_responses === false ? [] : await readResponses('memories', e.id);
+        const responses = await readResponses('memories', e);
         const year = Number(e.day.slice(0, 4)) || new Date().getFullYear();
         return {
           id: e.id,
@@ -299,7 +300,7 @@ export const familyService = {
     return Promise.all(
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
-        const replies = e.has_responses === false ? [] : await readResponses('activities', e.id);
+        const replies = await readResponses('activities', e);
         let title = 'Family Activity';
         let prompt = plain === e.ciphertext ? 'Unavailable on this device' : plain;
         try {
@@ -334,7 +335,7 @@ export const familyService = {
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
         const attendance = new Set([e.author_id]);
-        for (const reply of e.has_responses === false ? [] : await readResponses('events', e.id)) {
+        for (const reply of await readResponses('events', e)) {
           if (reply.attending === true) attendance.add(reply.author);
           if (reply.attending === false) attendance.delete(reply.author);
         }

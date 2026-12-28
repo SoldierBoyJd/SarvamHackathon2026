@@ -103,7 +103,7 @@ export const FamilyPage: React.FC = () => {
   const canRemove = selectedMember && selectedMember.id !== selfId &&
     (selectedMember.familyRole === 'member' ? admin : selectedMember.familyRole === 'administrator' && owner);
   const pending = useQuery({ queryKey: ['manage', home?.active.id], queryFn: () => apnaaApi.manage(home!.active.id),
-    enabled: admin, refetchInterval: 30000 });
+    enabled: admin });
   return (
     <div className="animate-calm-enter mx-auto max-w-6xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Family constellation" title={home?.active.name ?? BRAND.defaultFamilyName}

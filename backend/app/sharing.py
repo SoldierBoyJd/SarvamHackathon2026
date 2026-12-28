@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from .auth import Auth, account, digest, username_ok
 from .core import DB, Input, Label, check, now
-from .families import Target, cancel, invite, permit
+from .families import Target, cancel, invite, member_ids, permit
 from .models import Audit, Family, HomeLink, Invite, JoinRequest, Member, User
 from .rate import check_rate
 
@@ -329,6 +329,8 @@ async def decide(rid: UUID, decision: Literal["approve", "decline"], db: DB, s: 
         if not link.reusable:
             link.state, link.code_hash = "used", None
     item.state = "approved" if decision == "approve" else "declined"
+    if decision == "approve":
+        db.info.setdefault("home_updates", set()).update(await member_ids(db, fid))
     db.info.setdefault("home_updates", set()).add(uid)
     db.add(Audit(actor=s.user_id, action="join." + decision, target=rid))
     return True

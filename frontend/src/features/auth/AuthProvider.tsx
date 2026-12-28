@@ -104,23 +104,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setLiveSessionActive(true);
     let disposed = false;
+    function expired() {
+      if (disposed) return;
+      queries.clear();
+      setSession({ kind: 'guest' });
+      setError('Your session expired. Please sign in again.');
+    }
     async function check() {
       if (document.hidden) return;
       try {
         await apnaaApi.me();
       } catch (e) {
-        if (!disposed && e instanceof ApiError && e.status === 401) {
-          queries.clear();
-          setSession({ kind: 'guest' });
-          setError('Your session expired. Please sign in again.');
-        }
+        if (e instanceof ApiError && e.status === 401) expired();
       }
     }
-    const timer = window.setInterval(check, 60_000);
+    // An idle tab must not keep the database awake. Recheck when the user returns.
+    window.addEventListener('apnaa:expired', expired);
+    window.addEventListener('apnaa:check-session', check);
     window.addEventListener('focus', check);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      window.removeEventListener('apnaa:expired', expired);
+      window.removeEventListener('apnaa:check-session', check);
       window.removeEventListener('focus', check);
     };
   }, [session, queries]);

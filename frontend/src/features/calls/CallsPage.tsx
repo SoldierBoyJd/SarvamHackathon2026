@@ -52,7 +52,7 @@ export const CallsPage: React.FC = () => {
   const selfId = home?.user.id ?? 'member-aarav';
   const history = useQuery({
     queryKey:['call-history',home?.active.id], queryFn:() => apnaaApi.callHistory(home!.active.id),
-    enabled:!!home, refetchInterval:60000,
+    enabled:!!home,
   });
   function groupCall(mode:'voice'|'video') {
     startOutgoingCall(mode,'Family call',[selfId,...selected]);

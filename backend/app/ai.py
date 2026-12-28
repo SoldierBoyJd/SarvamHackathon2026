@@ -7,7 +7,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Request
 from pydantic import Field, StrictBool, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from .auth import Auth, authenticate, cookie
 from .core import DB, Input, cfg, check, sessions
@@ -203,16 +203,20 @@ async def reserve(db, s, operation_id, consent_id, kind, units, amount):
     check(amount <= cfg.operation_milli, 429, "operation_limit")
     # Global transaction lock covers every writer increasing the ledger.
     await db.execute(select(func.pg_advisory_xact_lock(71461001)))
-    previous = await db.scalar(
-        select(Usage).where(Usage.user_id == s.user_id, Usage.operation_id == operation_id)
-    )
-    check(not previous, 409, "already_submitted")
     charge = func.coalesce(Usage.actual, Usage.reserved)
-    total, user = (
+    total, user, previous = (
         await db.execute(
-            select(func.sum(charge), func.sum(charge).filter(Usage.user_id == s.user_id))
+            select(
+                func.sum(charge),
+                func.sum(charge).filter(Usage.user_id == s.user_id),
+                func.count().filter(
+                    ((Usage.user_id == s.user_id) & (Usage.operation_id == operation_id))
+                    | (Usage.consent_id == consent_id)
+                ),
+            )
         )
     ).one()
+    check(not previous, 409, "already_submitted")
     check(
         (total or 0) + amount <= cfg.budget_milli and (user or 0) + amount <= cfg.user_milli,
         429,
@@ -241,12 +245,14 @@ async def _execute_gateway(request, db, s, body, kind, units, amount, call_provi
         result = await call_provider()
     except (ValueError, KeyError, TypeError, httpx.HTTPError):
         async with sessions.begin() as ledger:
-            (await ledger.get(Usage, rid)).state = "uncertain"
+            await ledger.execute(update(Usage).where(Usage.id == rid).values(state="uncertain"))
         check(False, 502, "provider_error")
     async with sessions.begin() as ledger:
-        row = await ledger.get(Usage, rid)
-        row.state = "submitted"
-        row.provider_id = result.request_id or None
+        await ledger.execute(
+            update(Usage)
+            .where(Usage.id == rid)
+            .values(state="submitted", provider_id=result.request_id or None)
+        )
     async with sessions() as current:
         await authenticate(current, request.cookies.get(cookie, ""))
     return result

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     operation_milli: int = Field(default=1000, ge=0)
     max_milli_per_clip: int = Field(default=0, ge=0)
     max_milli_per_translate: int = Field(default=0, ge=0)
+    max_milli_per_speech: int = Field(default=0, ge=0)
     max_milli_per_summary: int = Field(default=0, ge=0)
     vapid_private_key: SecretStr = SecretStr("")
     vapid_public_key: str = ""

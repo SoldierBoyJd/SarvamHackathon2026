@@ -13,7 +13,20 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 
-from . import ai, auth, calls, content, devices, families, media, messages, push, realtime, sharing
+from . import (
+    ai,
+    auth,
+    calls,
+    content,
+    devices,
+    families,
+    media,
+    messages,
+    push,
+    realtime,
+    sharing,
+    speech,
+)
 from .cache import close_redis
 from .compression import BrotliMiddleware
 from .core import DB, cfg, engine
@@ -132,5 +145,18 @@ async def ready(db: DB) -> dict[str, bool]:
     return {"ready": True}
 
 
-for module in (auth, families, devices, realtime, messages, ai, media, calls, sharing, push, content):
+for module in (
+    auth,
+    families,
+    devices,
+    realtime,
+    messages,
+    ai,
+    media,
+    calls,
+    sharing,
+    push,
+    content,
+    speech,
+):
     app.include_router(module.router, prefix="/api/v1")

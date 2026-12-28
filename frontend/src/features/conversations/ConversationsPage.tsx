@@ -1,4 +1,5 @@
 import { useAttachment } from './useAttachment';
+import { VoiceTranslation } from '@/features/translation/VoiceTranslation';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { useCompactChat } from './useCompactChat';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
@@ -554,6 +555,7 @@ export const ConversationsPage: React.FC = () => {
                           )}
 
                           {att.type === 'voice' && att.url && <audio controls preload="metadata" src={att.url} className="w-full max-w-full" />}
+                          {att.type === 'voice' && att.url && isLiveSession() && <VoiceTranslation url={att.url} />}
                           {att.type === 'voice' && !att.url && (
                             <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--accent-plum)]/20 bg-[var(--accent-plum-soft)] px-3.5 py-2.5">
                               <button

@@ -71,6 +71,23 @@ test('family management keeps permissions separate from labels and scopes change
   ]);
 });
 
+test('concurrent member reads share a request and timeline replies load by page', async () => {
+  let reads = 0;
+  stub(path => {
+    reads++;
+    if (path === 'families/home/members') return [user];
+    if (path === 'families/home/events') return ['first','second'].map(id => ({id, has_responses:true}));
+    if (path === 'families/home/events/responses') return [{entry_id:'second',id:'answer'}];
+    assert.fail(path);
+  });
+  await Promise.all([api.apnaaApi.members('home'), api.apnaaApi.members('home')]);
+  assert.equal(reads,1);
+  const entries = await api.apnaaApi.entries('home','events');
+  assert.equal(reads,3);
+  assert.deepEqual(entries[0].responses,[]);
+  assert.equal(entries[1].responses[0].id,'answer');
+});
+
 test('only the selected person is contacted', async () => {
   api.selectFamily(user, 'home');
   stub((path, body) => {

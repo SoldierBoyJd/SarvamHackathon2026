@@ -17,6 +17,10 @@ The client requests /calls/ice while capturing local media. It passes include_ic
 
 ## Verification
 
+For database compute limits, use /health for frequent liveness checks. /ready opens a database connection and should only run when a database readiness check is needed. Check any external uptime monitors too. The notification WebSocket sends idle heartbeats without querying PostgreSQL. Keep the signaling service on a single worker while its registry is in memory.
+
+An established direct call relies on the authenticated signaling heartbeat. Ringing, disconnected signaling and group roster recovery retain HTTP checks. Calls and notes never open a translation stream automatically. See [translation settings](AI_BUDGET_POLICY.md#call-and-voice-note-translation).
+
 For a full local signaling test, set CHROMIUM_PATH to the installed Chromium executable, configure TEST_DATABASE_URL for a disposable migrated PostgreSQL database and install frontend dependencies. From backend run `python -m pytest tests/test_call_browser.py -s`. This runs two separate browser contexts through Uvicorn with simulated audio and generated video. It drops the first offer or answer, tests simultaneous hang-ups and suppresses one end event to exercise HTTP recovery.
 
 After a call closes, authorized status reads and repeated hang-ups return HTTP 200 with the final state and no relay credentials. A participant who departed an ongoing group gets `left`. Acceptance of an expired call and device ownership conflicts still return 409. A stalled setup retries signaling or ICE negotiation within the existing call deadline.

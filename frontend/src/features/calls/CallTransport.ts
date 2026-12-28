@@ -64,6 +64,7 @@ export class CallTransport {
     flags: MediaFlags,
     report: (peers: Record<string, Remote>) => void,
     refreshIce?: () => Promise<RTCIceServer[]>,
+    private readonly checkStatus?: () => void,
   ) {
     this.call = call;
     this.stream = stream;
@@ -75,6 +76,8 @@ export class CallTransport {
   }
 
   private lastPublished: Record<string, Remote> = {};
+
+  get signalingOpen() { return this.socket?.readyState === WebSocket.OPEN; }
 
   connectionProblem() {
     if (!this.links.size || this.socket?.readyState !== WebSocket.OPEN) {
@@ -147,9 +150,10 @@ export class CallTransport {
       }
       for (const id of this.links.keys()) this.send(id, 'media', this.flags);
     };
-    ws.onclose = () => {
+    ws.onclose = event => {
       if (this.stopped || this.socket !== ws) return;
       clearTimeout(this.heartbeat);
+      if (event.code === 1008) this.checkStatus?.();
       // A working peer connection can keep sending media during a socket outage.
       this.retry = window.setTimeout(
         () => this.connect(),

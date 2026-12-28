@@ -10,6 +10,7 @@
     "typecheck": "tsc -b --noEmit",
     "test": "node --test scripts/family.test.mjs scripts/notifications.test.mjs",
     "test:calls": "node scripts/calls.browser.mjs",
+    "test:translation": "node scripts/translation.browser.mjs",
     "deploy": "npm run build && node scripts/prepare-cf.mjs && cf deploy --prebuilt"
   },
   "dependencies": {

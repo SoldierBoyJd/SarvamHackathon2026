@@ -1,4 +1,5 @@
 import { RoomIntro } from '@/components/scene/RoomIntro';
+import { pcm16 } from '@/features/translation/pcm16';
 import React from 'react';
 import { Bot, Languages, FileText, Mic, ShieldAlert, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -26,25 +27,6 @@ const SAMPLE_INPUTS: Record<AITool, { label: string; sample: string; result: str
       'Summary: Diya is arriving on Jan 2; Aaji saved the mango pickle jar; everyone agreed to gather on Jan 4 at 7:00 PM IST for Aaji’s 78th birthday.',
   },
 };
-
-async function pcm16(file: File) {
-  if (file.size > 12 * 1024 * 1024) throw new Error('Choose an audio file smaller than 12 MB.');
-  const decoder = new OfflineAudioContext(1, 1, 16000);
-  const audio = await decoder.decodeAudioData(await file.arrayBuffer());
-  if (audio.duration > 30) throw new Error('Choose a recording up to 30 seconds long.');
-  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
-  const bytes = new Uint8Array(audio.length * 2);
-  const view = new DataView(bytes.buffer);
-  for (let i = 0; i < audio.length; i++) {
-    const sample = channels.reduce((sum, channel) => sum + channel[i], 0) / channels.length;
-    view.setInt16(i * 2, Math.round(Math.min(1, Math.max(-1, sample)) * 32767), true);
-  }
-  let data = '';
-  for (let i = 0; i < bytes.length; i += 8192) {
-    data += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  }
-  return btoa(data);
-}
 
 export const AICompanionPage: React.FC = () => {
   const [selectedTool, setSelectedTool] = React.useState<AITool>('translate');

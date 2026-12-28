@@ -70,8 +70,10 @@ export interface KeyExchangeState {
   existing: Array<{ device_id: string; key_id: string }>;
 }
 export type Section = 'events' | 'activities' | 'memories';
+export type EntryResponse = { id: string; author_id: string; created_at: string; ciphertext: string };
 export interface EntryView {
   has_responses?: boolean;
+  responses?: EntryResponse[];
   id: string;
   author_id: string;
   version: number;
@@ -123,16 +125,18 @@ export interface LiveContext {
 let liveActive = false;
 let selection: { user: Profile; familyId: string } | null = null;
 let pendingContext: Promise<LiveContext> | undefined;
+const memberLoads = new Map<string, Promise<Member[]>>();
 
 export function selectFamily(user: Profile, familyId: string | null) {
   selection = familyId ? { user, familyId } : null;
+  memberLoads.clear();
   pendingContext = undefined;
 }
 
 async function allPages<T>(path: string) {
   const items: T[] = [];
   for (; ;) {
-    const page = await request<T[]>(path + '?limit=50&offset=' + items.length);
+    const page = await request<T[]>(path + (path.includes('?') ? '&' : '?') + 'limit=50&offset=' + items.length);
     items.push(...page);
     if (page.length < 50) return items;
   }
@@ -168,6 +172,9 @@ async function request<T>(
     }),
   });
   if (!response.ok) {
+    if (response.status === 401 && liveActive && !path.startsWith('auth/') && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('apnaa:expired'));
+    }
     const error = await response.json().catch(() => null);
     throw new ApiError(response.status, error?.error ?? 'request_failed');
   }
@@ -205,7 +212,14 @@ export const apnaaApi = {
   renameFamily: (id: string, name: string) =>
     request<Profile>('families/' + encodeURIComponent(id), { name }, 'PATCH'),
   deleteFamily: (id: string) => request<boolean>('families/' + encodeURIComponent(id), undefined, 'DELETE'),
-  members: (id: string) => allPages<Member>('families/' + encodeURIComponent(id) + '/members'),
+  members: (id: string) => {
+    const pending = memberLoads.get(id);
+    if (pending) return pending;
+    const job = allPages<Member>('families/' + encodeURIComponent(id) + '/members')
+      .finally(() => { if (memberLoads.get(id) === job) memberLoads.delete(id); });
+    memberLoads.set(id, job);
+    return job;
+  },
   setRelationship: (id: string, uid: string, relationship: string | null) =>
     request<boolean>(`families/${encodeURIComponent(id)}/members/${encodeURIComponent(uid)}`, { relationship }, 'PATCH'),
   removeMember: (id: string, uid: string) =>
@@ -246,6 +260,19 @@ export const apnaaApi = {
     for (; ;) {
       const last = items.at(-1);
       const page = await request<EntryView[]>(path + (last ? '&before=' + encodeURIComponent(last.id) : ''));
+      const answered = page.filter(item => item.has_responses);
+      if (answered.length > 1) {
+        const ids = new URLSearchParams();
+        const byId = new Map<string, EntryResponse[]>();
+        for (const item of answered) {
+          ids.append('entry_ids', item.id);
+          item.responses = [];
+          byId.set(item.id, item.responses);
+        }
+        const replies = await allPages<EntryResponse & { entry_id: string }>(
+          `families/${encodeURIComponent(familyId)}/${section}/responses?${ids}`);
+        for (const reply of replies) byId.get(reply.entry_id)?.push(reply);
+      }
       items.push(...page);
       if (page.length < 50) return items;
     }
@@ -258,7 +285,7 @@ export const apnaaApi = {
   respond: (section: Section, id: string, ciphertext: string) =>
     request<string>(section + '/' + encodeURIComponent(id) + '/responses', { protocol: 'mls10', ciphertext }),
   responses: (section: Section, id: string) =>
-    allPages<{ id: string; author_id: string; created_at: string; ciphertext: string }>(
+    allPages<EntryResponse>(
       section + '/' + encodeURIComponent(id) + '/responses'),
   completeActivity: (id: string) => request<boolean>(`activities/${encodeURIComponent(id)}/complete`, {}),
   callIce: async () => {
@@ -278,6 +305,11 @@ export const apnaaApi = {
     request<CallInfo>(`calls/${encodeURIComponent(callId)}?include_ice=false`, undefined, 'POST', signal),
   transitionCall: (callId: string, action: 'accept' | 'reject' | 'end') =>
     request<CallInfo>(`calls/${encodeURIComponent(callId)}/${action}${action === 'accept' ? '?include_ice=false' : ''}`, {}),
+  translateVoice: (body: {
+    operation_id: string; consent_id: string; share_with_sarvam: true;
+    target: string; spoken: boolean; pcm16: string;
+  }, signal: AbortSignal) =>
+    request<{ text: string; audio: string | null }>('ai/voice-translation', body, 'POST', signal),
   transcribe: (body: {
     operation_id: string;
     consent_id: string;

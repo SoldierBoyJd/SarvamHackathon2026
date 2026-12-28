@@ -249,13 +249,20 @@ async function connect(attempt: Attempt, call: CallInfo) {
       session({ status: 'reconnecting' });
       timeout(attempt, 35000, 'The connection was lost. Please call again.');
     }
-  }, api.callIce);
+  }, api.callIce, () => { if (current === attempt) void syncCall(); });
 }
 
 function monitor(attempt: Attempt) {
   attempt.lastSync = Date.now();
   attempt.sync = window.setInterval(() => {
     if (attempt !== current) return;
+    const active = read().session;
+    if (active?.status === 'active' && attempt.transport?.signalingOpen) {
+      // The server already validates both seats during signaling heartbeats.
+      // Group calls occasionally reconcile the roster in case a join/leave was lost.
+      if (active.people.length === 1) { attempt.lastSync = Date.now(); return; }
+      if (Date.now() - (attempt.lastSync ?? 0) < 30000) return;
+    }
     if (Date.now() - (attempt.lastSync ?? 0) > 55000) { finish('Lost contact with the call server.'); return; }
     void syncCall();
   }, 7000);

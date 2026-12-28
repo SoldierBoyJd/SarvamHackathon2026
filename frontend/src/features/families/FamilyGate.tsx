@@ -58,7 +58,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     void flush();
     window.addEventListener('online', flush);
     return () => { disposed = true; window.removeEventListener('online', flush); };
-  }, [directory, offline, queries]);
+  }, [directory?.active?.id, directory?.user.id, offline, queries]);
 
   // Invitation updates are available before a first home or device exists.
   useEffect(() => {
@@ -87,7 +87,16 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     function leave() {
       if (useCallStore.getState().session) useCallStore.getState().endCall();
     }
-    const inbox = window.setInterval(recover, 15000);
+    let lastFrame = 0;
+    const inbox = window.setInterval(() => {
+      if (disposed || document.hidden || !navigator.onLine) return;
+      if (ws?.readyState === WebSocket.OPEN) {
+        // The server sends a database-free heartbeat every 20s.
+        if (Date.now() - lastFrame > 55000) ws.close();
+        return;
+      }
+      recover();
+    }, 15000);
     window.addEventListener('online', recover);
     window.addEventListener('focus', recover);
     window.addEventListener('pagehide', leave);
@@ -98,40 +107,39 @@ export function FamilyGate({ children }: { children: ReactNode }) {
     }
     async function connect() {
       try {
-        if (directory?.active) {
-          await ensureLiveContext();
-          void syncFamilyKeys().then(learned => {
-            if (learned && !disposed) {
-              for (const key of ['messages', 'memories', 'activities', 'events']) {
-                void queries.invalidateQueries({ queryKey: [key] });
-              }
-            }
-          }).catch(() => undefined);
-        }
+        if (directory?.active) await ensureLiveContext();
         if (disposed) return;
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
-        ws.onclose = () => { reconnecting = true; retry(); };
+        ws.onclose = event => {
+          if (disposed) return;
+          if (event.code === 1008) window.dispatchEvent(new Event('apnaa:check-session'));
+          reconnecting = true;
+          retry();
+        };
         ws.onopen = () => {
           if (disposed) return;
+          lastFrame = Date.now();
           delay = 1500;
           if (reconnecting) {
             void refreshDirectory().catch(() => undefined);
-            void queries.invalidateQueries({ queryKey: ['members'] });
+            if (directory?.active) void syncFamilyKeys(true).catch(() => undefined);
+            for (const key of ['members','invitations','requests','manage','call-history','messages','conversations']) {
+              void queries.invalidateQueries({ queryKey: [key] });
+            }
           }
           recover();
-          void queries.invalidateQueries({ queryKey: ['messages'] });
-          void queries.invalidateQueries({ queryKey: ['conversations'] });
         };
         ws.onmessage = event => {
           if (disposed) return;
+          lastFrame = Date.now();
           const msg = JSON.parse(event.data);
           if (msg.type === 'families') void refreshDirectory().catch(() => undefined);
           if (msg.type === 'invitations') {
             for (const key of ['requests','invitations','manage','members','conversations']) {
               void queries.invalidateQueries({ queryKey: [key] });
             }
-            if (directory?.active) void syncFamilyKeys().catch(() => undefined);
+            if (directory?.active) void syncFamilyKeys(true).catch(() => undefined);
           }
           if (msg.type === 'keys' && directory?.active) {
             void syncFamilyKeys(true).then(learned => {
@@ -214,7 +222,6 @@ export function FamilyGate({ children }: { children: ReactNode }) {
   }
   const { data: statuses } = useQuery({
     queryKey: ['requests', directory?.user.id], queryFn: apnaaApi.requests, enabled: !!directory,
-    refetchInterval: 30000,
   });
   useEffect(() => {
     if (!directory || !statuses) return;

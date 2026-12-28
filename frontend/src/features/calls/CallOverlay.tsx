@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Expand, Maximize2, Mic, MicOff, Minimize2, MonitorUp, Phone, PhoneOff,
+import { Camera, Expand, Languages, Maximize2, Mic, MicOff, Minimize2, MonitorUp, Phone, PhoneOff,
   ScreenShareOff, Settings2, SwitchCamera, Video, VideoOff, Volume2, WifiOff, X } from 'lucide-react';
 import { useCallStore } from './callStore';
+import { LiveTranslation } from '@/features/translation/LiveTranslation';
 import type { Remote } from './CallTransport';
 import './calls.css';
 
@@ -121,12 +122,14 @@ export function CallOverlay() {
   const [elapsed,tick] = useState(0);
   const [pinned,pin] = useState('');
   const [settings,configure] = useState(false);
+  const [translation,translate] = useState(false);
   const [devices,list] = useState<MediaDeviceInfo[]>([]);
   const [sink,output] = useState('');
   const status = session?.status;
   const started = session?.startedAt;
   const open = !!session;
   useRing(status);
+  useEffect(() => { if (status !== 'active' || mini) translate(false); }, [status, mini, session?.id]);
   useLayoutEffect(() => {
     if (!open) return;
     const modal = dialog.current!;
@@ -174,7 +177,8 @@ export function CallOverlay() {
   return createPortal(<dialog className={'call-room' + (mini?' compact':'')} ref={dialog}
     aria-label={'Call with ' + session.title} onCancel={e => {
       e.preventDefault();
-      if (settings) configure(false);
+      if (translation) translate(false);
+      else if (settings) configure(false);
       else if (focus) pin('');
       else if (!incoming && !mini) call.toggleMinimize();
     }}>
@@ -186,6 +190,10 @@ export function CallOverlay() {
       <div><strong>{session.title}</strong>
         <small>{session.demo?'Demo · ':''}{call.video || session.mode === 'video' ?'Video':'Voice'} · {label}</small>
       </div>
+      {!mini && active && !session.demo && <button className="translate-call" aria-pressed={translation}
+        onClick={() => { configure(false); translate(!translation); }}>
+        <Languages size={18}/> Translate
+      </button>}
       {!incoming && <button className="call-round" aria-label={mini?'Expand call':'Minimize call'} onClick={() => {
         configure(false); call.toggleMinimize();
       }}>{mini?<Maximize2/>:<Minimize2/>}</button>}
@@ -228,6 +236,8 @@ export function CallOverlay() {
           <small>If the speaker selector is unavailable, use your device’s audio controls.</small>
         </aside>}
       </section>
+      {active && !session.demo && translation && <LiveTranslation key={session.id} id={session.id}
+        people={people} peers={peers} close={() => translate(false)} />}
       {call.notice && <p className="call-notice" role="status">{call.notice}</p>}
       {Object.values(peers).some(p => p.weak) && <p className="call-notice">Weak connection · Try turning off video</p>}
     </>}

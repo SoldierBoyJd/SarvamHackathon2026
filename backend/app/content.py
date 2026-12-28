@@ -1,8 +1,8 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import Field
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import select, tuple_
@@ -48,6 +48,10 @@ class Response(Envelope):
     id: UUID
     author_id: UUID
     created_at: datetime
+
+
+class EntryResponse(Response):
+    entry_id: UUID
 
 
 async def lookup(db, s, section, eid, lock=False):
@@ -194,6 +198,40 @@ async def respond(section: Section, eid: UUID, body: Envelope, s: Auth, db: DB) 
     db.add(a)
     await db.flush()
     return a.id
+
+
+@router.get("/families/{fid}/{section}/responses")
+async def batch_responses(
+    fid: UUID,
+    section: Section,
+    s: Auth,
+    db: DB,
+    entry_ids: Annotated[list[UUID], Query(min_length=1, max_length=50)],
+    limit: Limit = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[EntryResponse]:
+    # Authorize once per timeline page, even if every item has replies.
+    bound(s)
+    await permit(db, fid, s.user_id)
+    answers = await db.scalars(
+        select(Answer)
+        .join(Entry)
+        .where(Entry.family_id == fid, Entry.section == section, Entry.id.in_(entry_ids))
+        .order_by(Answer.created_at, Answer.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        EntryResponse(
+            id=a.id,
+            entry_id=a.entry_id,
+            author_id=a.author_id,
+            created_at=a.created_at,
+            protocol="mls10",
+            ciphertext=a.ciphertext,
+        )
+        for a in answers
+    ]
 
 
 @router.get("/{section}/{eid}/responses")

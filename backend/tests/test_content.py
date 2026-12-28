@@ -48,3 +48,10 @@ async def test_content(group, monkeypatch):
         assert len((await a.get(path)).json()) == count
         assert (await b.get(f"{section}/{entry.json()['id']}")).json()["has_responses"]
         assert (await c.get(path)).status_code == 404
+    batch = f"families/{fid}/memories/responses"
+    ids = [("entry_ids", item.json()["id"]), ("entry_ids", entry.json()["id"])]
+    assert (await c.get(batch, params=ids)).status_code == 404
+    # The first memory has no responses, the last has two.
+    grouped = (await b.get(batch, params=ids)).json()
+    assert [row["entry_id"] for row in grouped] == [entry.json()["id"]] * 2
+    assert (await b.get(batch, params=[("entry_ids", act.json()["id"])])).json() == []

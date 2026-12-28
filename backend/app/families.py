@@ -246,6 +246,7 @@ async def decide(
         check(not await db.get(Member, (fid, s.user_id)), 409, "already_joined")
         db.add(Member(family_id=fid, user_id=s.user_id, role="member"))
         await cancel(db, fid, s.user_id)
+        db.info.setdefault("home_updates", set()).update(await member_ids(db, fid))
     i.state = decision
     db.info.setdefault("home_updates", set()).update([i.issuer, i.recipient])
     db.add(Audit(actor=s.user_id, action=decision, target=i.id))

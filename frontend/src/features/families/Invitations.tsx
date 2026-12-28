@@ -159,8 +159,8 @@ export function JoinPanel({ user, openFamily, token, onDone }: JoinProps) {
   const { run, busy, notice, say } = useAction();
   const picker = useRef<HTMLInputElement>(null);
   const queries = useQueryClient();
-  const inbox = useQuery({ queryKey: ['invitations', user.id], queryFn: api.invitations, refetchInterval: 30000 });
-  const requests = useQuery({ queryKey: ['requests', user.id], queryFn: api.requests, refetchInterval: 30000 });
+  const inbox = useQuery({ queryKey: ['invitations', user.id], queryFn: api.invitations });
+  const requests = useQuery({ queryKey: ['requests', user.id], queryFn: api.requests });
   async function find(secret: string) {
     if (!secret) { say('Enter six digits or choose a valid Apnaa QR image.'); return; }
     setPreview(await api.preview(secret));
@@ -264,7 +264,7 @@ export function Discovery({ user, onSaved }: { user: Account; onSaved:(user:Acco
 export function InvitationManager({ family, requests }: { family: Profile; requests: boolean }) {
   const familyId = family.id;
   const [replacement, show] = useState<Pass>();
-  const { data, isError, refetch } = useQuery({ queryKey: ['manage', familyId], queryFn: () => api.manage(familyId), refetchInterval: 30000 });
+  const { data, isError, refetch } = useQuery({ queryKey: ['manage', familyId], queryFn: () => api.manage(familyId) });
   const { run, busy, notice, say } = useAction();
   const queries = useQueryClient();
   if (!data) return <section className="invite-ui"><button onClick={() => void refetch()}>{isError ? 'Retry loading invitations' : 'Loading…'}</button></section>;
