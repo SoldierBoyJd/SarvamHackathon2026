@@ -5,6 +5,7 @@ import { useHouse } from './houseContext';
 import { roomImage as source } from './walkThrough';
 import { roomMotion } from './roomMotion';
 import { lightCourtyard } from './courtyard';
+import { ambientClock, fitPainting } from './renderBudget';
 
 type MotionProps = { reduced: boolean; paused: boolean };
 type Scene = { id: DestinationId; key: number; enter: boolean };
@@ -40,18 +41,20 @@ export function RoomBackdrop({ destination, ...motion }: MotionProps & { destina
   }
 
   return layers.map(({ id, key, enter }) => (
-    <Painting key={key} room={id} enter={enter} onReady={() => settle(key)} {...motion} />
+    <Painting key={key} room={id} enter={enter} current={key === active.key} onReady={() => settle(key)} {...motion} />
   ));
 }
 
-function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
-  room: DestinationId; enter: boolean; onReady: () => void;
+function Painting({ room, enter, reduced, paused, current, onReady }: MotionProps & {
+  room: DestinationId; enter: boolean; current: boolean; onReady: () => void;
 }) {
   const { impulse } = useHouse();
   const camera = useRef<HTMLDivElement>(null);
   const artwork = useRef<HTMLImageElement>(null);
   const dimmer = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLCanvasElement>(null);
+  const retiring = useRef(false);
+  useEffect(() => { retiring.current = !current; }, [current]);
 
   // On wide screens the painting can be taller than the viewport. Scroll the
   // entire artwork (including hit targets) until its lower edge comes into view.
@@ -84,6 +87,8 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
     const layer = camera.current!;
     const image = artwork.current!;
     const canvas = surface.current!;
+    const shouldPaint = ambientClock();
+    const welcome = document.querySelector<HTMLDialogElement>('#welcome[open]');
     let renderer: ReturnType<typeof lightCourtyard> | ReturnType<typeof roomMotion>;
     let pointerX = 0, pointerY = 0, x = 0, y = 0, scroll = 0, progress = 0;
     let frame = 0, last = 0, elapsed = 0, painted = -1;
@@ -98,6 +103,7 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
       return Math.abs(goal - value) < .0001 ? goal : goal + (value - goal) * decay;
     }
     function tick(now: number) {
+      if (retiring.current) return;
       const dt = Math.min(.05, (now - last) / 1000);
       last = now;
       elapsed += dt;
@@ -117,7 +123,7 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
         cameraInitialized = true;
       }
       // Keep camera easing at display speed, cap the ambient effect at 30 fps.
-      if (renderer && elapsed - painted >= .032) {
+      if (renderer && shouldPaint(now)) {
         renderer.draw(elapsed, 6*x, 4*y + 5*progress);
         if (painted < 0) canvas.style.opacity = '1';
         painted = elapsed;
@@ -128,7 +134,7 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
       const home = room === 'home';
       scroll = Math.min(1, Math.max(0, window.scrollY / innerHeight));
       const covered = home && (document.querySelector('.journal')?.getBoundingClientRect().top ?? 1) <= 0;
-      if (document.hidden || covered) {
+      if (document.hidden || covered || welcome?.open) {
         cancelAnimationFrame(frame);
         frame = 0;
       } else if (!frame) {
@@ -138,8 +144,18 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
     }
     function load() {
       if (!image.naturalWidth) return;
+      fitPainting(canvas);
       renderer = room === 'home' ? lightCourtyard(canvas, image) : roomMotion(canvas, room, image, impulse);
     }
+    const sizing = new ResizeObserver(() => {
+      if (!renderer || !fitPainting(canvas)) return;
+      if (room === 'home') {
+        canvas.getContext('webgl2')?.viewport(0, 0, canvas.width, canvas.height);
+      } else {
+        canvas.getContext('2d')?.setTransform(canvas.width / 376, 0, 0, canvas.height / 212, 0, 0);
+      }
+    });
+    sizing.observe(canvas.parentElement!);
     function lost(e: Event) {
       e.preventDefault();
       painted = -1;
@@ -160,10 +176,13 @@ function Painting({ room, enter, reduced, paused, onReady }: MotionProps & {
     window.addEventListener('scroll', sync, { passive: true });
     window.addEventListener('resize', sync);
     document.addEventListener('visibilitychange', sync);
+    welcome?.addEventListener('close', sync, { once: true });
     sync();
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(init);
+      sizing.disconnect();
+      welcome?.removeEventListener('close', sync);
       renderer?.dispose();
       canvas.style.opacity = '0';
       layer.style.removeProperty('transform');

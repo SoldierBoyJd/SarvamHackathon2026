@@ -41,8 +41,7 @@
     overscroll-behavior:contain;
   }
   .home-shell .journal { padding-bottom:var(--dock-space); }
-  .home-shell .opening { padding-bottom:calc(var(--dock-space) + 50px); }
-  .home-shell .scroll-cue { bottom:var(--dock-space); }
+  .home-shell .opening { padding-bottom:calc(var(--dock-space) + 12px); }
   .home-shell .question-chapter { padding-bottom:var(--dock-space); }
   .home-shell .response-actions .glass-link { min-height:44px; }
   .home-shell .response-preview audio { min-width:0; }
@@ -59,17 +58,15 @@
   .home-shell .opening h1 > * { margin-inline:auto; }
   .home-shell .opening h1 em { color:#ffd5ab; }
   .home-shell .salutation { margin-bottom:clamp(10px,2svh,22px); line-height:1.5; }
-  .home-shell .scroll-cue { left:50%; translate:-50% 0; }
   .home-shell .lake-story .lake-pin .particle-slot {
     left:50%;
-    top:calc(42% - var(--journey) * 24%);
+    top:calc(32% - var(--journey) * 14%);
     width:min(48vw,21svh);
   }
 }
 @media (orientation:portrait) and (max-height:730px) and (max-width:760px) {
   .home-shell .opening { padding-bottom:calc(var(--dock-space) + 12px); }
-  .home-shell .scroll-cue { display:none; }
-  .home-shell .lake-story .lake-pin .particle-slot { top:calc(39% - var(--journey)*21%); width:18svh; }
+  .home-shell .lake-story .lake-pin .particle-slot { top:calc(24% - var(--journey)*6%); width:18svh; }
 }
 @media (max-width:767px), (max-width:960px) and (max-height:500px) {
   .room-shell[data-thread] .chat-layout [aria-label="Conversation list"],
@@ -136,20 +133,21 @@
 }
 @media (orientation:portrait) and (min-width:761px) and (max-width:1100px) {
   .home-shell .lake-story .lake-pin .particle-slot {
-    top:calc(48% - var(--journey)*29%);
+    top:calc(35% - var(--journey)*16%);
     width:min(22svh,32vw);
   }
   .home-shell .opening h1 { font-size:min(10vw,7.5svh); }
   .home-shell .opening { padding-bottom:9svh; }
-  .home-shell .scroll-cue { bottom:2svh; }
 }
 @media (orientation:landscape) and (max-height:500px) {
-  .home-shell .opening { padding-bottom:5svh; }
+  .home-shell .opening { padding-bottom:var(--dock-space, 5svh); }
+  .home-shell .opening-actions { margin-top:12px; }
+  .home-shell .opening-actions > * { flex-direction:row; padding-inline:10px; }
+  .home-shell .opening-actions { display:flex; width:fit-content; font-size:.78rem; }
   .home-shell .opening h1 { font-size:min(6vw,10svh); }
   .home-shell .opening h1 span { margin-left:0; }
   .home-shell .salutation { margin-bottom:10px; }
   .home-shell .lake-story .lake-pin .particle-slot { left:65%; top:44%; width:36svh; }
-  .home-shell .scroll-cue { display:none; }
   .home-shell .question-chapter { padding-top:4rem; padding-bottom:4rem; }
   .home-shell .question-content { width:58%; }
   .home-shell .question-content h2 { font-size:min(5vw,10svh); }

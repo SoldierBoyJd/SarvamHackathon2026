@@ -1,4 +1,3 @@
-import Dexie, { type Table } from 'dexie';
 import type { Conversation } from '@/types/domain';
 
 // Live traffic has a separate database. The demo queue contains plaintext.
@@ -27,8 +26,10 @@ export interface ServerMessage extends Envelope {
   sequence: number;
 }
 
-export interface Profile { id: string; name: string }
+export type ReminderCadence = 'off' | 'weekly' | 'twice' | 'daily';
+export interface Profile { id: string; name: string; device_id?: string | null; expires?: string }
 export interface Account extends Profile {
+  families?: Profile[] | null;
   username: string | null; discoverable: boolean; by_email: boolean; email_ready: boolean;
 }
 export interface Pass { id: string; reusable: boolean; expires: string; code: string; token: string }
@@ -39,11 +40,10 @@ export interface RequestStatus {
 interface Sent { id: string; expires: string; created: string }
 interface Management {
   requests: { id: string; name: string; username: string | null; relationship: string }[];
-  links: (Sent & { reusable: boolean })[];
+  links: (Sent & { reusable: boolean; opened?: boolean })[];
   direct: Sent[];
 }
-interface UploadGrant { id: string; url: string; headers: Record<string, string> }
-interface UploadProgress { id: string; encrypted: Blob; parts: string[]; current?: string }
+export interface UploadGrant { id: string; url: string; headers: Record<string, string> }
 export interface Member extends Profile { relationship?: string | null; role: 'owner' | 'administrator' | 'member' }
 export interface Chat {
   id: string;
@@ -69,7 +69,7 @@ export interface KeyExchangeState {
   }>;
   existing: Array<{ device_id: string; key_id: string }>;
 }
-export type Section = 'events' | 'activities' | 'memories';
+export type Section = 'events' | 'activities' | 'memories' | 'roots';
 export type EntryResponse = { id: string; author_id: string; created_at: string; ciphertext: string };
 export interface EntryView {
   has_responses?: boolean;
@@ -155,7 +155,7 @@ export class ApiError extends Error {
   constructor(public readonly status: number, code: string) { super(code); }
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   body?: unknown,
   method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
@@ -182,7 +182,8 @@ async function request<T>(
 }
 
 export const apnaaApi = {
-  pushStatus: () => request<{ public_key: string | null; subscribed: boolean }>('push/status'),
+  pushStatus: () => request<{ public_key: string | null; subscribed: boolean; reminder: ReminderCadence; reminders_ready: boolean }>('push/status'),
+  setReminder: (cadence: ReminderCadence) => request<boolean>('push/reminders', { cadence }),
   subscribe: (endpoint: string, keys: Record<string, string>) =>
     request<boolean>('push/subscribe', { endpoint, keys }),
   unsubscribe: () => request<boolean>('push/unsubscribe', {}),
@@ -191,12 +192,14 @@ export const apnaaApi = {
       access_token: accessToken, username, discoverable,
       publishable_key: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
     }),
-  me: () => request<Account>('auth/me'),
+  me: (includeFamilies = false) => request<Account>('auth/me' + (includeFamilies ? '?include_families=true' : '')),
+  revokeSessions: (access_token: string) => request<boolean>('auth/sessions/revoke', { access_token }),
   identity: (username: string, discoverable: boolean, by_email: boolean) =>
     request<Account>('sharing/identity', { username, discoverable, by_email }, 'PATCH'),
   cancelEmail: (id: string, address: string) => request<boolean>('sharing/homes/' + id + '/cancel-email', { address }),
   invite: (id: string, address: string) => request<boolean>('sharing/homes/' + id + '/direct', { address }),
-  issue: (id: string, reusable: boolean, replace?: string) => request<Pass>('sharing/homes/' + id + '/links', { reusable, replace }),
+  openInvite: (secret: string) => request<{ receipt: string }>('sharing/open', { secret }),
+  issue: (id: string, replace?: string) => request<Pass>('sharing/homes/' + id + '/links', { reusable: false, replace }),
   preview: (secret: string) => request<Preview>('sharing/preview', { secret }),
   apply: (preview: Preview, relationship: string) =>
     request<{ id: string }>('sharing/links/' + preview.id + '/request', { proof: preview.proof, relationship }),
@@ -227,7 +230,7 @@ export const apnaaApi = {
   invitations: () => allPages<InvitationRecord & { family_name?: string }>('invitations'),
   decideInvitation: (invitationId: string, decision: 'accept' | 'reject' | 'revoke') =>
     request<InvitationRecord>(`invitations/${encodeURIComponent(invitationId)}/${decision}`, {}),
-  conversations: (id: string) => request<Chat[]>('conversations?family_id=' + encodeURIComponent(id)),
+  conversations: (id: string) => allPages<Chat>('conversations?family_id=' + encodeURIComponent(id)),
   createConversation: (familyId: string, kind: Conversation['kind'], participantIds: string[]) =>
     request<Chat>('conversations', { family_id: familyId, kind, participant_ids: participantIds }),
   getMessages: (conversationId: string, cursor = 0, limit = 30) =>
@@ -279,7 +282,7 @@ export const apnaaApi = {
   },
   createEntry: (
     familyId: string,
-    section: 'memories' | 'activities' | 'events',
+    section: Section,
     body: { kind: string; day: string; protocol: 'mls10'; ciphertext: string; attachment_ids?: string[] },
   ) => request<EntryView>(`families/${encodeURIComponent(familyId)}/${section}`, body),
   editMemory: (id: string, body: Envelope & {version: number; kind: string; day: string; attachment_ids: string[]}) =>
@@ -351,7 +354,9 @@ export async function ensureLiveContext(): Promise<LiveContext> {
 
 async function prepareContext(current: NonNullable<typeof selection>): Promise<LiveContext> {
   const { user: profile, familyId } = current;
-  let device = await apnaaApi.currentDevice();
+  let device: { id: string; user_id: string } | null = profile.device_id === undefined
+    ? await apnaaApi.currentDevice()
+    : profile.device_id ? { id: profile.device_id, user_id: profile.id } : null;
   if (!device) {
     const identity = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
     try {
@@ -379,113 +384,4 @@ export async function directChat(target: string) {
   const chats = await apnaaApi.conversations(familyId);
   return chats.find(c => c.kind === 'direct' && !c.archived && c.participant_ids.includes(target)
     && c.participant_ids.includes(userId)) ?? apnaaApi.createConversation(familyId, 'direct', [userId, target]);
-}
-
-export class EncryptedQueue extends Dexie {
-  private pending!: Table<SendOperation, string>;
-  private inbox!: Table<ServerMessage, string>;
-  private progress!: Table<{ key: string; cursor: number }, string>;
-  private uploads!: Table<UploadProgress, string>;
-
-  constructor(userId: string, private readonly deviceId: string, private readonly familyId: string) {
-    super(['apnaa', userId, deviceId, familyId].join(':'));
-    this.version(1).stores({
-      pending: 'operation_id,client_timestamp',
-      inbox: 'id,conversation_id,sequence',
-      progress: 'key',
-      uploads: 'id',
-    });
-  }
-
-  // Store only client-encrypted bytes. The private manifest must preserve part order.
-  async queueMedia(encrypted: Blob) {
-    if (encrypted.size < 32 || encrypted.size > 100 * 1024 * 1024) throw new Error('media_size');
-    return this.uploads.add({ id: crypto.randomUUID(), encrypted, parts: [] });
-  }
-
-  async resumeMedia(id: string) {
-    const resume = async () => {
-      const upload = await this.uploads.get(id);
-      if (!upload) throw new Error('unknown_upload');
-      const count = Math.ceil(upload.encrypted.size / (5 * 1024 * 1024));
-      const width = Math.ceil(upload.encrypted.size / count);
-      while (upload.parts.length < count) {
-        const start = width * upload.parts.length;
-        const part = upload.encrypted.slice(start, start + width, 'application/octet-stream');
-        let grant: UploadGrant | undefined;
-        if (upload.current) {
-          try {
-            await request<boolean>('media/' + upload.current + '/finalize', {});
-          } catch (error) {
-            if (!(error instanceof ApiError) || error.message !== 'incomplete') throw error;
-            grant = await request<UploadGrant>('media/' + upload.current + '/retry', {});
-          }
-        } else {
-          grant = await request<UploadGrant>('media/upload-session', {
-            family_id: this.familyId, size: part.size,
-          });
-          upload.current = grant.id;
-          await this.uploads.put(upload);
-        }
-        if (grant) {
-          const result = await fetch(grant.url, {
-            method: 'PUT', headers: grant.headers, body: part, credentials: 'omit',
-            redirect: 'error', referrerPolicy: 'no-referrer',
-          });
-          if (!result.ok && result.status !== 412) throw new Error('upload_failed');
-          await request<boolean>('media/' + grant.id + '/finalize', {});
-        }
-        upload.parts.push(upload.current);
-        delete upload.current;
-        await this.uploads.put(upload);
-      }
-      return upload.parts;
-    };
-    return navigator.locks ? navigator.locks.request('apnaa-upload-' + id, resume) : resume();
-  }
-
-  // Invoke after the encrypted manifest has its own durable server acknowledgement.
-  async confirmMedia(id: string) { await this.uploads.delete(id); }
-
-  async enqueue(conversationId: string, envelope: Envelope, id: string = crypto.randomUUID()) {
-    return this.transaction('rw', this.pending, async () => {
-      if (!await this.pending.get(id)) await this.pending.add({
-        operation_id: id, operation_type: 'message.send', schema_version: 1,
-        resource_id: conversationId, device_id: this.deviceId, client_timestamp: new Date().toISOString(),
-        payload: envelope,
-      });
-      return id;
-    });
-  }
-
-  async deliver(id: string) {
-    const op = await this.pending.get(id);
-    if (!op) return;
-    const ack = await apnaaApi.sendMessage(op.resource_id, op);
-    if (ack.operation_id !== op.operation_id || ack.device_id !== this.deviceId ||
-      ack.conversation_id !== op.resource_id) throw new Error('ack_mismatch');
-    await this.transaction('rw', this.inbox, this.pending, async () => {
-      await this.inbox.put(ack);
-      await this.pending.delete(op.operation_id);
-    });
-    return ack;
-  }
-
-  async flush() {
-    const items = await this.pending.orderBy('client_timestamp').toArray();
-    for (const op of items) await this.deliver(op.operation_id);
-    return items.length;
-  }
-
-  async pullPage() {
-    const cursor = (await this.progress.get('messages'))?.cursor ?? 0;
-    const query = new URLSearchParams({ family_id: this.familyId, cursor: String(cursor) });
-    const page = await request<{ items: ServerMessage[]; cursor: number }>('sync/pull?' + query);
-    await this.transaction('rw', this.inbox, this.progress, async () => {
-      await this.inbox.bulkPut(page.items);
-      const current = (await this.progress.get('messages'))?.cursor ?? 0;
-      await this.progress.put({ key: 'messages', cursor: Math.max(current, page.cursor) });
-    });
-    return page.items;
-  }
 }

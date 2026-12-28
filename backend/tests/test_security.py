@@ -51,6 +51,45 @@ async def test_privacy(clients):
     assert (await c.post("auth/logout", content=b"a" * 1500001)).status_code == 413
 
 
+async def test_session_window_and_lookup_count(clients, monkeypatch):
+    from sqlalchemy import event
+    from test_device import register
+
+    from app.core import engine
+
+    client = await clients()
+    await register(client)
+    family = (await client.post("families", json={"name": "Test Home"})).json()
+    stamp = now()
+    monkeypatch.setattr(auth, "now", lambda: stamp + timedelta(days=29))
+    reads = []
+
+    def track(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", track)
+    try:
+        r = await client.get("auth/me?include_families=true")
+        assert r.json()["families"] == [family]
+        assert r.json()["device_id"] == client.did
+        assert len(reads) == 1
+        assert (await client.get("auth/me", headers={"Cookie": "apnaa=bad"})).status_code == 401
+        assert len(reads) == 1
+        monkeypatch.setattr(auth, "now", lambda: stamp + timedelta(days=30))
+        assert (await client.get("auth/me")).status_code == 401
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", track)
+
+
+async def test_password_recovery_revokes_only_verified_account(clients):
+    first, second = await clients(), await clients()
+    result = await second.post("auth/sessions/revoke", json={"access_token": first.uid})
+    assert result.is_success
+    assert (await first.get("auth/me")).status_code == 401
+    assert (await second.get("auth/me")).is_success
+
+
 async def test_rotation(clients, monkeypatch):
     from uuid import UUID
 
@@ -59,11 +98,13 @@ async def test_rotation(clients, monkeypatch):
     client = await clients()
     await register(client)
     previous = client.cookies[auth.cookie]
+    expiry = (await client.get("auth/me")).json()["expires"]
     monkeypatch.setattr(
         auth, "verify", lambda raw: (UUID(client.uid), UUID(client.uid), now() + timedelta(hours=1))
     )
     rotated = await client.post("auth/session/exchange", json={"access_token": str(uuid4())})
     assert rotated.status_code == 200
+    assert rotated.json()["expires"] == expiry
     assert "HttpOnly" in rotated.headers["set-cookie"] and "Secure" in rotated.headers["set-cookie"]
     assert (await client.get("devices")).json()[0]["id"] == client.did
     assert (

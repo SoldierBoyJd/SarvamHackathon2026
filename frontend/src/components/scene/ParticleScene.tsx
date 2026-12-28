@@ -24,8 +24,8 @@ const stars = Array.from({ length: 72 }, (_, i) =>
   <i key={i} style={{ left: `${(i * 83.63) % 100}%`, top: `${(i * i * 16.87) % 80}%`,
     animationDelay: `-${i * .57}s`, animationDuration: `${6 + i % 5}s` }} />);
 
-export function ParticleScene({ destination, paused, children }: {
-  destination: DestinationId; paused: boolean; children: ReactNode;
+export function ParticleScene({ destination, paused, covered, children }: {
+  destination: DestinationId; paused: boolean; covered: boolean; children: ReactNode;
 }) {
   const reduced = useWorldStore(s => s.reducedMotion);
   const [slot, setSlot] = useState<HTMLButtonElement | null>(null);
@@ -45,9 +45,9 @@ export function ParticleScene({ destination, paused, children }: {
   return (
     <>
       <div ref={stage} className="lake-stage" data-scene={destination}>
-        <RoomBackdrop destination={destination} paused={paused} reduced={reduced} />
+        <RoomBackdrop destination={destination} paused={paused || covered} reduced={reduced} />
         <div className="lake-mist" />
-        <div className="lake-stars">{stars}</div>
+        <div className="lake-stars" hidden={paused}>{stars}</div>
       </div>
       <div className="particle-layer" aria-hidden="true"><canvas ref={canvas} /></div>
       <Destination.Provider value={destination}>

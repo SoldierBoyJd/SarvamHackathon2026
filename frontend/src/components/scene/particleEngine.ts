@@ -1,4 +1,5 @@
 import { beadBatch } from './beadBatch';
+import { detectDeviceTier } from '@/world/deviceTier';
 import type { DestinationId } from '@/world/types';
 import { clamp, constellation, makeShapes, sculptures, smooth, TAU } from './sculptures';
 
@@ -37,6 +38,7 @@ type Pose = { x: number; y: number; size: number };
 
 export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
 
+  const tier = detectDeviceTier(true);
   const particles = constellation(window.innerWidth < 720 ? 3200 : 5200);
   const shape = makeShapes(particles);
   const portrait = shape('family');
@@ -64,10 +66,12 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   let spin = 0, velocity = 0, start = 0, previous = 0;
   let dragging = false, moved = false;
   let scrollTilt = 0, hover = 0, over = false;
+  const welcome = document.querySelector<HTMLDialogElement>('#welcome[open]');
 
   function request() {
-    if (!frame && visible && !paused && !document.hidden) frame = requestAnimationFrame(draw);
+    if (!frame && visible && !paused && !document.hidden && !welcome?.open) frame = requestAnimationFrame(draw);
   }
+  welcome?.addEventListener('close', request, { once: true });
 
   function measure() {
     if (!button || paused || !destination) return;
@@ -92,15 +96,26 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   }
 
   function resize() {
-    // Canvas resolution is stable during navigation. Only its transform changes.
-    const size = Math.round(Math.min(1440, Math.max(480, Math.min(innerWidth * 1.35, innerHeight * .95)) * Math.min(devicePixelRatio, 2)));
-    if (canvas.width !== size) canvas.width = canvas.height = size;
     measure();
+    if (!target || !visible) return;
+    // The canvas spans twice the slot width. Keep all beads and enough
+    // pixels for the full spread, even on high-density screens.
+    const physical = target.size * 2 * Math.max(1.5, devicePixelRatio);
+    const size = Math.min(1440, Math.max(192, Math.ceil(physical / 64) * 64));
+    if (canvas.width !== size) canvas.width = canvas.height = size;
   }
 
   function draw(now: number) {
     frame = 0;
     if (!visible || paused || !target) return;
+    const interactive = dragging || pulse > 0 || Math.abs(velocity) > .35 ||
+      now - morphStart < 1000 || now - flightStart < 760 || now - arrivalStart < 1300 ||
+      journey !== previousJourney || pose?.x !== target.x || pose?.y !== target.y;
+    const idleRate = tier === 'low' || !batch ? 30 : 60;
+    if (!reduced && !interactive && now - last < 1000 / idleRate - 1) {
+      request();
+      return;
+    }
     const step = reduced ? 0 : Math.min(.05, (now - last) / 1000);
     last = now;
     time += step;
@@ -264,7 +279,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     }
     if (pending.length && !paused && !document.hidden) idle = requestIdleCallback(prepareOutline);
   }
-  if (typeof requestIdleCallback === 'function') idle = requestIdleCallback(prepareOutline);
+  if (tier !== 'low' && typeof requestIdleCallback === 'function') idle = requestIdleCallback(prepareOutline);
   resize();
   window.addEventListener('scroll', measure, { passive: true });
   window.addEventListener('resize', resize);
@@ -303,6 +318,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       } else measure();
     },
     destroy() {
+      welcome?.removeEventListener('close', request);
       cancelAnimationFrame(frame);
       attach(null);
       if (idle) cancelIdleCallback(idle);

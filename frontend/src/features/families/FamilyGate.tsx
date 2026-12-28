@@ -25,11 +25,14 @@ const Home = createContext<(Directory & {
 }) | null>(null);
 export const useFamilyHome = () => useContext(Home);
 
-export function FamilyGate({ children }: { children: ReactNode }) {
+export function FamilyGate({ children, account }: { children: ReactNode; account?: Account }) {
   const navigate = useNavigate();
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     const openMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'open-reminder' && ['/','/roots','/memories','/calls','/activities','/together'].includes(event.data.path)) {
+        navigate(event.data.path);
+      }
       if (event.data?.type === 'open-message' && typeof event.data.thread === 'string') {
         navigate('/conversations?thread=' + encodeURIComponent(event.data.thread));
       }
@@ -39,7 +42,8 @@ export function FamilyGate({ children }: { children: ReactNode }) {
   }, [navigate]);
   const queries = useQueryClient();
   const [directory, setDirectory] = useState<Directory>();
-  const [requested, request] = useState<{ id?: string }>({});
+  // Reuse the session profile on first load. Family changes request a fresh one.
+  const [requested, request] = useState<{ id?: string; account?: Account }>({ account });
   const offline = useAppPreferences(state => state.simulatedOffline);
   useEffect(() => {
     if (!directory?.active || offline) return;
@@ -80,6 +84,10 @@ export function FamilyGate({ children }: { children: ReactNode }) {
       }
       setDirectory(prev => prev && { ...prev, families, active });
     }
+    function onFocus() {
+      if (ws?.readyState === WebSocket.OPEN && Date.now() - lastFrame < 55000) return;
+      recover();
+    }
     function recover() {
       if (!disposed && directory?.active && !useCallStore.getState().session)
         void useCallStore.getState().handleCallEvent();
@@ -98,7 +106,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
       recover();
     }, 15000);
     window.addEventListener('online', recover);
-    window.addEventListener('focus', recover);
+    window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', leave);
     function retry() {
       if (disposed) return;
@@ -124,7 +132,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
           if (reconnecting) {
             void refreshDirectory().catch(() => undefined);
             if (directory?.active) void syncFamilyKeys(true).catch(() => undefined);
-            for (const key of ['members','invitations','requests','manage','call-history','messages','conversations']) {
+            for (const key of ['members','invitations','requests','manage','call-history','messages','conversations','roots']) {
               void queries.invalidateQueries({ queryKey: [key] });
             }
           }
@@ -135,6 +143,8 @@ export function FamilyGate({ children }: { children: ReactNode }) {
           lastFrame = Date.now();
           const msg = JSON.parse(event.data);
           if (msg.type === 'families') void refreshDirectory().catch(() => undefined);
+          if (msg.type === 'roots' && msg.family === directory?.active?.id)
+            void queries.invalidateQueries({queryKey: ['roots', msg.family]});
           if (msg.type === 'invitations') {
             for (const key of ['requests','invitations','manage','members','conversations']) {
               void queries.invalidateQueries({ queryKey: [key] });
@@ -144,15 +154,18 @@ export function FamilyGate({ children }: { children: ReactNode }) {
           if (msg.type === 'keys' && directory?.active) {
             void syncFamilyKeys(true).then(learned => {
               if (learned && !disposed) {
-                for (const key of ['messages', 'memories', 'activities', 'events']) {
+                for (const key of ['messages', 'memories', 'activities', 'together-events', 'roots']) {
                   void queries.invalidateQueries({ queryKey: [key] });
                 }
               }
             }).catch(() => undefined);
           }
           if (msg.type === 'message' || msg.type === 'sync') {
-            void queries.invalidateQueries({ queryKey: ['messages'] });
-            void queries.invalidateQueries({ queryKey: ['conversations'] });
+            const thread = typeof msg.thread === 'string' ? msg.thread : undefined;
+            void queries.invalidateQueries({ queryKey: thread ? ['messages', thread] : ['messages'] });
+            const chats = queries.getQueryData<{id:string}[]>(['conversations']);
+            if (!thread || !chats?.some(chat => chat.id === thread))
+              void queries.invalidateQueries({ queryKey: ['conversations'] });
             const viewing = location.pathname === '/conversations' &&
               new URLSearchParams(location.search).get('thread') === msg.thread;
             if (msg.type === 'message' && !viewing && document.visibilityState === 'visible') {
@@ -171,7 +184,7 @@ export function FamilyGate({ children }: { children: ReactNode }) {
       disposed = true;
       window.clearInterval(inbox);
       window.removeEventListener('online', recover);
-      window.removeEventListener('focus', recover);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', leave);
       window.clearTimeout(timer);
       ws?.close();
@@ -184,7 +197,12 @@ export function FamilyGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     async function load() {
-      const [user, families] = await Promise.all([apnaaApi.me(), apnaaApi.families()]);
+      const [user, families] = await Promise.all([
+        requested.account ?? apnaaApi.me(),
+        requested.account ? requested.account.families ?? queries.fetchQuery({
+          queryKey: ['initial-families', requested.account.id], queryFn: apnaaApi.families, retry: false,
+        }) : apnaaApi.families(),
+      ]);
       if (cancelled) return;
       const key = 'apnaa:family:' + user.id;
       let preferred = requested.id;

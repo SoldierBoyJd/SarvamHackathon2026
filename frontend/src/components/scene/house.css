@@ -192,8 +192,20 @@
   .home-shell .lake-pin .particle-slot { top: calc(15% - var(--journey)*2%); width: 19svh; }
 }
 @media (min-width: 761px) {
+  /* Keep the painted objects and their hit areas together above the room controls. */
+  .room-shell { --art-width: min(100vw, 111svh); }
+  .room-shell .lake-stage .room-art { width: var(--art-width); }
   .room-shell .lake-stage .room-art > :is(img,canvas) {
-    mask-image: linear-gradient(transparent, black 7%, black 86%, transparent);
+    mask-image: linear-gradient(transparent, black 7%, black 86%, transparent),
+      linear-gradient(to right, transparent, black 6%, black 94%, transparent);
+    mask-composite: intersect;
   }
+}
+@media (min-width: 761px) and (orientation: landscape) {
+  .room-shell .room-intro { padding-bottom: 1rem; }
+  .room-shell .room-intro .intro-copy { padding-top: 0; }
+  .room-shell .room-intro h1 { font-size: clamp(2.5rem, 7svh, 5.2rem); margin-block: .45rem; }
+  .room-shell .room-intro .particle-slot { width: min(29svh, 275px); min-width: 0; }
+  .room-shell .room-intro .intro-copy > :nth-child(4) { margin-top: 1rem; }
 }
 

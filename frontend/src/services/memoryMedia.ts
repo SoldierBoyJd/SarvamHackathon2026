@@ -1,7 +1,8 @@
+import { EncryptedQueue } from './encryptedQueue';
 import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
 import type { MemoryFile, MemoryItem } from '@/types/domain';
-import { apnaaApi, EncryptedQueue, ensureLiveContext, type EntryView } from './apnaaApi';
+import { apnaaApi, ensureLiveContext, type EntryView } from './apnaaApi';
 
 export const MAX_FILES = 8;
 export const MAX_BYTES = 25 * 1024 * 1024;
@@ -69,12 +70,27 @@ export class MemoryUploads {
   private closed = false;
 
   async save(item: MemoryItem, familyId: string, progress: (label: string) => void) {
+    const {ctx, files} = await this.prepare(item.files ?? [], item.authorId, familyId, progress);
+    const {title, story, location, featuredMemberIds, people} = item;
+    const ciphertext = await e2eeAdapter.encryptPayloadForStorage(
+      JSON.stringify({title, story, location, featuredMemberIds, people, files}));
+    if (ciphertext.length > 90000) throw new Error('story_size');
+    const body = {
+      kind: item.category, day: item.dateLabel, protocol: 'mls10' as const, ciphertext,
+      attachment_ids: files.flatMap(f => f.remote!.parts),
+    };
+    const saved = item.version
+      ? await apnaaApi.editMemory(item.id, {...body, version: item.version})
+      : await apnaaApi.createEntry(ctx.familyId, 'memories', body);
+    return {...item, files, id: saved.id, version: saved.version, coverImageUrl: files[0]?.thumbnail};
+  }
+
+  async prepare(drafts: MemoryFile[], user: string, familyId: string, progress: (label: string) => void) {
     const ctx = await ensureLiveContext();
-    if (ctx.familyId !== familyId || ctx.userId !== item.authorId) throw new Error('context_changed');
+    if (ctx.familyId !== familyId || ctx.userId !== user) throw new Error('context_changed');
     await syncFamilyKeys();
     const queue = this.queue ??= new EncryptedQueue(ctx.userId, ctx.deviceId, familyId);
     const files: MemoryFile[] = [];
-    const drafts = item.files ?? [];
     for (const {blob, ...file} of drafts) {
       if (this.closed) throw new Error('closed');
       if (blob) {
@@ -96,18 +112,7 @@ export class MemoryUploads {
     }
     progress('Saving…');
     if (this.closed || await ensureLiveContext() !== ctx) throw new Error('context_changed');
-    const {title, story, location, featuredMemberIds, people} = item;
-    const ciphertext = await e2eeAdapter.encryptPayloadForStorage(
-      JSON.stringify({title, story, location, featuredMemberIds, people, files}));
-    if (ciphertext.length > 90000) throw new Error('story_size');
-    const body = {
-      kind: item.category, day: item.dateLabel, protocol: 'mls10' as const, ciphertext,
-      attachment_ids: files.flatMap(f => f.remote!.parts),
-    };
-    const saved = item.version
-      ? await apnaaApi.editMemory(item.id, {...body, version: item.version})
-      : await apnaaApi.createEntry(ctx.familyId, 'memories', body);
-    return {...item, files, id: saved.id, version: saved.version, coverImageUrl: files[0]?.thumbnail};
+    return {ctx, files};
   }
 
   async dispose() {

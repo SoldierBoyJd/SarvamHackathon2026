@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Query
 from pydantic import AwareDatetime, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import aliased
 
 from .auth import Auth
 from .core import DB, Input, check
@@ -103,6 +104,26 @@ async def create(body: Create, db: DB, s: Auth) -> Chat:
         )
     ).all()
     check(len(found) == len(ids))
+    if body.kind == "direct":
+        # The family lock above serializes simultaneous opens from either end.
+        other = aliased(Participant)
+        peer = next(uid for uid in ids if uid != s.user_id)
+        existing = await db.scalar(
+            select(Participant)
+            .join(Conversation, Conversation.id == Participant.conversation_id)
+            .join(other, other.conversation_id == Conversation.id)
+            .where(
+                Conversation.kind == "direct",
+                Conversation.family_id == body.family_id,
+                Participant.user_id == s.user_id,
+                other.user_id == peer,
+            )
+            .order_by(Participant.archived, Conversation.created_at.desc(), Conversation.id)
+            .limit(1)
+        )
+        if existing:
+            existing.archived = False
+            return Chat(id=existing.conversation_id, archived=False, **body.model_dump())
     chat = Conversation(family_id=body.family_id, kind=body.kind)
     db.add(chat)
     await db.flush()
@@ -242,6 +263,14 @@ async def pull(
 ) -> Page:
     bound(s)
     family = await permit(db, family_id, s.user_id)
+    if conversation_id:
+        participant = await db.get(Participant, (conversation_id, s.user_id))
+        check(participant and participant.family_id == family_id, 404, "not_found")
+    return await message_page(db, s, family, cursor, limit, conversation_id)
+
+
+async def message_page(db, s, family, cursor, limit, conversation_id):
+    family_id = family.id
     check(cursor <= family.sequence, 409, "cursor_ahead")
     query = (
         select(Message, Operation, Device.user_id)
@@ -256,7 +285,6 @@ async def pull(
         )
     )
     if conversation_id:
-        check((await access(db, s, conversation_id)).id == family_id, 404, "not_found")
         query = query.where(Message.conversation_id == conversation_id)
     rows = await db.execute(query.order_by(Operation.sequence).limit(limit))
     items = [item(*row) for row in rows]
@@ -268,7 +296,7 @@ async def history(
     cid: UUID, db: DB, s: Auth, cursor: Annotated[int, Query(ge=0)] = 0, limit: Limit = 30
 ) -> Page:
     family = await access(db, s, cid)
-    return await pull(family.id, db, s, cursor, limit, cid)
+    return await message_page(db, s, family, cursor, limit, cid)
 
 
 async def message_access(db, s, mid):

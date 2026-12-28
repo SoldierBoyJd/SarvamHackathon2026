@@ -32,6 +32,7 @@ class Session(Record):
     device_id: Mapped[UUID | None] = col(FK("devices.id"), index=True)
     provider_session: Mapped[UUID] = col(index=True, unique=True)
     token_hash: Mapped[str] = col(unique=True)
+    provider_expires: Mapped[datetime | None]
     expires: Mapped[datetime]
     revoked: Mapped[bool] = col(default=False)
 
@@ -262,3 +263,5 @@ class PushSubscription(Base):
     p256dh: Mapped[str]
     auth: Mapped[str]
     updated_at: Mapped[datetime | None]
+    reminder: Mapped[str] = col(default="off", server_default="off")
+    reminded_on: Mapped[date | None]

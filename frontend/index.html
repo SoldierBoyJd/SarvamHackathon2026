@@ -5,9 +5,92 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#7A3F23" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#331b0f" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apnaa-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Apnaa — Private Digital Family Home</title>
+    <script>
+      if (['/', '/login', '/signup', '/sign-in', '/sign-up'].includes(location.pathname)) {
+        const cover = document.createElement('link');
+        cover.rel = 'preload';
+        cover.as = 'image';
+        cover.href = '/images/apnaa-courtyard.webp';
+        document.head.append(cover);
+      }
+    </script>
   </head>
   <body>
+    <style>
+      #welcome { position:fixed; inset:0; margin:0; padding:0; width:100%; height:100%; max-width:none; max-height:none; border:none; overflow:hidden; background:#1d0d08; color:#fff2da; text-align:center }
+      #welcome::backdrop { background:#1d0d08 }
+      #welcome picture, #welcome picture img, #welcome::before { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+      #welcome::before { content:""; z-index:1; background:linear-gradient(#19090359,transparent 28%,transparent 55%,#180702c9 84%,#180702ef) }
+      #welcome .seal { position:relative; display:block; z-index:2; height:clamp(44px,12vh,115px); width:auto; margin:4vh auto 0; border-radius:25%; box-shadow:0 4px 32px #17080466 }
+      #welcome footer { position:absolute; z-index:2; bottom:max(5vh,env(safe-area-inset-bottom)); width:100%; text-shadow:0 2px 14px #230d04 }
+      #welcome strong { display:block; font:400 clamp(36px,min(11vw,9vh),90px)/1.05 "Instrument Serif",Georgia,serif; letter-spacing:-.035em }
+      #welcome button { margin-top:2.3vh; background:#ffe5b7; color:#45200f; border:0; border-radius:999px; font:600 15px/1.2 "Plus Jakarta Sans Variable",sans-serif; padding:15px 26px; cursor:pointer; box-shadow:0 3px 32px #ce722b4d }
+      #welcome button:hover { background:#fff4dc }
+      #welcome button:focus-visible { outline:2px solid white; outline-offset:5px }
+      #welcome i { position:absolute; z-index:1; pointer-events:none; background:#fffbc9; border-radius:50%; width:4px; height:4px; box-shadow:0 0 6px 1px gold,0 0 15px 4px #ff9a24a8; animation:float-light 3.2s ease-out infinite }
+      @keyframes float-light { from {opacity:0} 30% {opacity:.94} to {opacity:0; transform:translate(20px,-110px)} }
+      @media (max-aspect-ratio: 1/1) {
+        #welcome picture { top:14%; height:62%; mask-image:linear-gradient(transparent,#000 20%,#000 75%,transparent) }
+        #welcome .seal { margin-top:8vh; height:min(14vh,28vw) }
+        #welcome footer { bottom:10vh }
+        #welcome strong { font-size:clamp(40px,13vw,74px) }
+        #welcome::before { background:radial-gradient(ellipse at center,transparent 40%,#220c0466) }
+      }
+      @media (max-aspect-ratio: 3/5) {
+        #welcome picture { top:19%; height:54% }
+      }
+      @media (prefers-reduced-motion: reduce) { #welcome i {display:none} }
+    </style>
+    <dialog id="welcome" aria-label="Welcome to Apnaa">
+      <picture></picture>
+      <img class="seal" alt="Apnaa" />
+      <footer>
+        <strong>Welcome home.</strong>
+        <button type="button">Come inside &nbsp; →</button>
+      </footer>
+    </dialog>
+    <script>
+      (() => {
+        const splash = document.getElementById('welcome');
+        if (!['/', '/login', '/signup'].includes(location.pathname) || location.search || location.hash ||
+          !splash.showModal || navigator.connection?.saveData) return splash.remove();
+        try {
+          if (sessionStorage.getItem('apnaa:welcomed')) return splash.remove();
+          sessionStorage.setItem('apnaa:welcomed', 'yes');
+        } catch {}
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const picture = splash.querySelector('picture');
+        picture.innerHTML = '<source media="(max-width: 860px)" srcset="/images/apnaa-welcome-small.webp"><img alt="Three generations sharing chai and laughter in the courtyard" src="/images/apnaa-welcome.webp">';
+        splash.querySelector('.seal').src = '/apnaa-192.png';
+        splash.showModal();
+        function dismiss() {
+          if (!splash.open) return;
+          splash.close();
+          splash.remove();
+        }
+        splash.addEventListener('click', dismiss);
+        splash.addEventListener('cancel', dismiss);
+        setTimeout(dismiss, reduced ? 1200 : 3000);
+        if (reduced) return;
+        function glow(x, y, delay) {
+          const light = document.createElement('i');
+          light.style.cssText = 'left:' + x + '%;top:' + y + '%;animation-delay:' + delay + 's';
+          splash.append(light);
+          if (!delay) light.addEventListener('animationiteration', () => light.remove(), {once:true});
+        }
+        for (let i = 0; i < 20; i++) glow(Math.random()*99, Math.random()*90 + 10, -Math.random()*3);
+        let last = 0;
+        splash.onpointermove = event => {
+          if (event.timeStamp - last < 85) return;
+          last = event.timeStamp;
+          glow(event.clientX / innerWidth * 100, event.clientY / innerHeight * 100, 0);
+        };
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

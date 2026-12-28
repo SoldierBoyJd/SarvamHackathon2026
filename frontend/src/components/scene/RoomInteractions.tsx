@@ -17,9 +17,9 @@ const rooms: Record<DestinationId, { name: string; items: Item[] }> = {
     ['Door · Tea veranda',326,123,25,62,'/conversations',undefined,'door'],
   ] },
   conversations: { name: 'Tea veranda', items: [
-    ['Teapot · Kitchen Table',36,157,38,40,'/conversations?thread=conv-kitchen-table'],
-    ['Bells · Chat with Aaji',107,41,33,36,'/conversations?thread=conv-aaji'],
-    ['Flowers · Chat with Diya',303,149,30,36,'/conversations?thread=conv-diya'],
+    ['Teapot',36,157,38,40,'chat0'],
+    ['Bells',107,41,33,36,'chat1'],
+    ['Flowers',303,149,30,36,'chat2'],
     ['Garden doorway · Celebration garden',232,106,66,110,'/together',undefined,'opening'],
   ] },
   calls: { name: 'Sunset rooftop', items: [
@@ -70,7 +70,15 @@ export function RoomInteractions({room, children}: {room: DestinationId; childre
     queryKey: ['memories'], queryFn: familyService.getMemories, enabled: room === 'memories',
   });
   const photos = memories.filter(m => m.coverImageUrl);
+  const {data: chats = []} = useQuery({
+    queryKey: ['conversations'], queryFn: familyService.getConversations, enabled: room === 'conversations',
+  });
   const items = rooms[room].items.flatMap<Item>(item => {
+    if (item[5].startsWith('chat')) {
+      const chat = chats[Number(item[5].slice(4))];
+      return chat ? [[item[0] + ' · ' + chat.title, item[1], item[2], item[3], item[4],
+        '/conversations?thread=' + encodeURIComponent(chat.id)]] : [];
+    }
     if (!item[5].startsWith('photo')) return [item];
     const photo = photos[Number(item[5].slice(5))];
     return photo ? [[photo.title,item[1],item[2],item[3],item[4],'/memories?memory='+encodeURIComponent(photo.id),photo.coverImageUrl]] : [];

@@ -65,6 +65,18 @@ async def test_message_notifications(group, monkeypatch):
     await subscribe(sender)
     url, keys = await subscribe(recipient)
     await subscribe(other)
+    monkeypatch.setattr(cfg, "reminder_secret", SecretStr("a" * 40))
+    path = "push/reminders/dispatch"
+    headers = {"Authorization": "Bearer " + "a" * 40}
+    assert (await sender.post(path, json={})).status_code == 403
+    assert (await recipient.get("push/status")).json()["reminder"] == "off"
+    assert (await recipient.post("push/reminders", json={"cadence": "daily"})).is_success
+    assert (await sender.get("push/status")).json()["reminder"] == "off"
+    for _ in range(2):
+        assert (await sender.post(path, headers=headers, json={})).is_success
+    assert sent == [url]
+    sent.clear()
+    assert (await recipient.post("push/reminders", json={"cadence": "off"})).is_success
     for bad in (
         "https://127.0.0.1/test",
         "https://fcm.googleapis.com@localhost/x",

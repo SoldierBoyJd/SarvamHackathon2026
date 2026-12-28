@@ -18,14 +18,14 @@ import {
 } from 'lucide-react';
 import { BRAND } from '@/config/brand';
 import { familyService } from '@/services/familyService';
-import { directChat, apnaaApi, isLiveSession } from '@/services/apnaaApi';
+import { apnaaApi, isLiveSession } from '@/services/apnaaApi';
 import { Avatar } from '@/components/media/Avatar';
 import { CardGridSkeleton } from '@/components/feedback/Skeleton';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { Button } from '@/components/ui/Button';
 import { useCallStore } from '@/features/calls/callStore';
 import { useToastStore } from '@/components/feedback/Toast';
-import type { FamilyMember, MemberRole } from '@/types/domain';
+import type { Conversation, FamilyMember, MemberRole } from '@/types/domain';
 import { FamilyManagement, type FamilyAction } from './FamilyManagement';
 
 const ROLE_LABELS: Record<MemberRole, string> = {
@@ -68,13 +68,34 @@ export const FamilyPage: React.FC = () => {
   const home = useFamilyHome();
   const selfId = home?.user.id ?? 'member-aarav';
   const queries = useQueryClient();
+  const latestOpen = React.useRef(0);
+  React.useEffect(() => () => { latestOpen.current++; }, [home?.active.id]);
   async function messageMember(target: string) {
-    if (!home) return navigate('/conversations');
+    const attempt = ++latestOpen.current;
+    const person = members.find(m => m.id === target);
+    if (!person || target === selfId) return;
     try {
-      const chat = await directChat(target);
-      await queries.invalidateQueries({ queryKey: ['conversations'] });
-      navigate('/conversations?thread=' + chat.id);
-    } catch { pushToast('Could not open the conversation. Try again.', 'warning'); }
+      const queryKey = ['conversations'];
+      const list = await queries.fetchQuery({ queryKey, queryFn: familyService.getConversations });
+      if (attempt !== latestOpen.current) return;
+      let thread = list.find(c => c.kind === 'direct' && c.participantIds.length === 2 &&
+        c.participantIds.includes(selfId) && c.participantIds.includes(target));
+      if (!thread && home) {
+        const chat = await apnaaApi.createConversation(home.active.id, 'direct', [selfId, target]);
+        if (attempt !== latestOpen.current) return;
+        thread = {
+          id: chat.id, kind: 'direct', participantIds: chat.participant_ids, title: person.name,
+          unreadCount: 0, encrypted: true, lastMessageAt: '', lastMessagePreview: 'End-to-end encrypted',
+          lastMessageState: 'delivered',
+        };
+        const created = thread;
+        queries.setQueryData<Conversation[]>(queryKey, old => [created, ...(old ?? []).filter(c => c.id !== chat.id)]);
+      }
+      if (!thread) throw new Error('missing_thread');
+      navigate('/conversations?thread=' + encodeURIComponent(thread.id));
+    } catch {
+      if (attempt === latestOpen.current) pushToast('Could not open the conversation. Try again.', 'warning');
+    }
   }
 
   React.useEffect(() => {
@@ -118,6 +139,7 @@ export const FamilyPage: React.FC = () => {
         </div>}
       </RoomIntro>
 
+      <button className="glass-link mt-4" onClick={() => navigate('/roots')}>Our Roots · Family tree & traditions</button>
       <div className="mt-7 grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {home && <div className="lg:col-span-12 space-y-3">
           <FamilySwitcher />
@@ -162,6 +184,7 @@ export const FamilyPage: React.FC = () => {
                       key={member.id}
                       onClick={() => setSelectedMemberId(member.id)}
                       onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           setSelectedMemberId(member.id);
@@ -207,7 +230,7 @@ export const FamilyPage: React.FC = () => {
                             aria-label={`Message ${member.preferredName}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              navigate('/conversations');
+                              void messageMember(member.id);
                             }}
                             className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/12 bg-white/8 text-[var(--room-text)] transition hover:bg-white/18"
                           >

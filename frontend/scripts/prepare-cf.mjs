@@ -1,4 +1,5 @@
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import ts from 'typescript';
+import { readFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const root = process.cwd();
@@ -14,27 +15,9 @@ cpSync(resolve(root, 'dist'), assetsDir, { recursive: true });
 
 writeFileSync(
   resolve(bundleDir, 'worker.mjs'),
-  `export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname.startsWith('/api/v1/')) {
-      const backend = (env.BACKEND_URL || 'https://sarvamhackathon2026.onrender.com').replace(/\\/+$/, '');
-      const target = new URL(url.pathname + url.search, backend);
-      const headers = new Headers(request.headers);
-      headers.set('X-Forwarded-Host', url.host);
-      headers.set('X-Forwarded-Proto', url.protocol.replace(':', ''));
-      const proxied = new Request(target.toString(), {
-        method: request.method,
-        headers,
-        body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
-        redirect: 'manual',
-      });
-      return fetch(proxied);
-    }
-    return env.ASSETS.fetch(request);
-  },
-};
-`,
+  ts.transpileModule(readFileSync(resolve(root, 'worker.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText,
 );
 
 writeFileSync(

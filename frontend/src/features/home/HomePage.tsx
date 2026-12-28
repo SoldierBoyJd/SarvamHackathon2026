@@ -2,11 +2,11 @@ import { useAttachment } from '@/features/conversations/useAttachment';
 import type { FamilyActivity } from '@/types/domain';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, Check, Heart, BookOpen,
+  MessageCircleHeart, MessageCircle, Phone, ArrowLeft, ArrowRight, ArrowUpRight, Check, Heart, BookOpen,
   Image as Photo, Mic, Pencil, Square, X,
 } from 'lucide-react';
 import { familyService, publishEntry, respond } from '@/services/familyService';
@@ -94,12 +94,25 @@ function Question({ prompt, activity }: { prompt: string; activity?: FamilyActiv
 export function HomePage() {
   const { session } = useAuth();
   const home = useFamilyHome();
-  const { data: members = [] } = useQuery({ queryKey: ['members'], queryFn: familyService.getMembers });
+  const journal = useRef<HTMLDivElement>(null);
+  const [nearJournal, setNearJournal] = useState(false);
+  useEffect(() => {
+    if (!('IntersectionObserver' in window)) { setNearJournal(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setNearJournal(true);
+        observer.disconnect();
+      }
+    }, {rootMargin: '0px 0px 320px 0px'});
+    observer.observe(journal.current!);
+    return () => observer.disconnect();
+  }, []);
+  const { data: members = [] } = useQuery({ queryKey: ['members'], queryFn: familyService.getMembers, enabled: !home });
   const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? 'Aarav';
-  const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations });
-  const { data: memories = [] } = useQuery({ queryKey: ['memories'], queryFn: familyService.getMemories });
+  const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations, enabled: nearJournal });
+  const { data: memories = [] } = useQuery({ queryKey: ['memories'], queryFn: familyService.getMemories, enabled: nearJournal });
   const { data: activities = [] } = useQuery({ queryKey: ['activities'], queryFn: familyService.getActivities });
-  const { data: events = [] } = useQuery({ queryKey: ['together-events'], queryFn: familyService.getTogetherEvents });
+  const { data: events = [] } = useQuery({ queryKey: ['together-events'], queryFn: familyService.getTogetherEvents, enabled: nearJournal });
   const [slide, setSlide] = useState(0);
   const [direction, setDirection] = useState(0);
   const reduced = useWorldStore(s => s.reducedMotion);
@@ -132,16 +145,22 @@ export function HomePage() {
               <span>Our stories</span>
               <span>come together</span>
             </h1>
+            <nav className="opening-actions" aria-label="Family shortcuts">
+              <button onClick={() => {
+                question.current?.focus({preventScroll:true});
+                question.current?.scrollIntoView({behavior: reduced ? 'instant' : 'smooth'});
+              }}><MessageCircleHeart/>Today’s question</button>
+              <Link to="/conversations"><MessageCircle/>Chats</Link>
+              <Link to="/calls"><Phone/>Calls</Link>
+              <Link to="/memories"><BookOpen/>Memories</Link>
+            </nav>
           </div>
-          <button className="scroll-cue micro" onClick={() => question.current?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth' })}>
-            <ArrowDown size={18} /> Scroll
-          </button>
         </section>
-        <div ref={question}>
+        <div ref={question} tabIndex={-1}>
           <Question key={activities[0]?.id} activity={activities[0]} prompt={activities[0]?.prompt ?? 'What sound from childhood makes you feel at home?'} />
         </div>
       </div>
-      <div className="journal">
+      <div className="journal" ref={journal}>
         {memory && <section className="memory-feature" aria-labelledby="memory-title">
           <header className="journal-header micro">
             <h2>From the family <em>album</em></h2>
@@ -185,7 +204,7 @@ export function HomePage() {
           <header className="journal-header micro"><h2>Around the <em>family</em></h2><Link to="/family">Our family <ArrowUpRight size={16}/></Link></header>
           <div className="photo-line">
             {links.map(({ to, name, headline, detail }) => <Link className="family-print" to={to} key={to}>
-              <img alt="" loading="lazy" decoding="async" src={`/images/apnaa-${to.slice(1)}.webp`} />
+              {nearJournal && <img alt="" loading="lazy" decoding="async" fetchPriority="low" src={`/images/apnaa-${to.slice(1)}.webp`} />}
               <span>{name} <ArrowUpRight size={20}/></span>
               <strong>{headline}</strong>
               <small>{detail}</small>

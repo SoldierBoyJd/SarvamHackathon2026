@@ -11,12 +11,14 @@ if (families.length) await apnaaApi.members(families[0].id);
 
 | Flow | Calls |
 |---|---|
-| Identity | POST /auth/session/exchange with access_token, GET or PATCH /auth/me, POST /auth/logout |
+| Identity | POST /auth/session/exchange with access_token, GET /auth/me with optional include_families, PATCH /auth/me, POST /auth/logout, POST /auth/sessions/revoke with provider access_token |
+| Notifications | GET /push/status, POST /push/subscribe, /push/unsubscribe or /push/reminders with cadence off, weekly, twice or daily. Worker-only POST /push/reminders/dispatch requires the shared bearer secret. |
 | Home | POST /families with {"name":"Home"}, GET /families, GET or PATCH /families/{fid} |
 | Membership | GET /families/{fid}/members, PATCH or DELETE a member by appended user UUID. POST /families/{fid}/invitations with recipient UUID. GET /invitations then POST /invitations/{id}/accept, /reject or /revoke. |
+| Shared invitations | POST /sharing/homes/{fid}/links issues one code and its corresponding link and QR. POST /sharing/open exchanges the link fragment for a one-use sign-in receipt. POST /sharing/preview consumes the receipt, code or original token under authentication. POST /sharing/links/{id}/request submits the session-bound proof once. |
 | Devices | POST /devices/register with name, platform and public_identity. GET /devices. PATCH /devices/{id}. POST /devices/{id}/revoke or /key-packages. GET /families/{fid}/devices/{uid}. POST /families/{fid}/devices/{did}/claim. |
 | Chat | POST /conversations with kind, family_id and participant_ids including self. GET /conversations?family_id=… . PATCH /conversations/{id}?archived=true. GET or POST /conversations/{id}/messages. GET or POST /messages/{id}/receipts. |
-| Shared entries | GET or POST /families/{fid}/{section}. Use memories, activities or events. GET, PATCH or DELETE /{section}/{id}. GET /activity-templates. GET or POST /activities/{id}/responses and POST /activities/{id}/complete. |
+| Shared entries | GET or POST /families/{fid}/{section}. Use memories, activities, events or roots. GET, PATCH or DELETE /{section}/{id}. GET /activity-templates. GET or POST /activities/{id}/responses and POST /activities/{id}/complete. |
 | AI Gateway | POST /ai/transcribe, POST /ai/translate, POST /ai/summarize (each requires bound device, operation_id, consent_id and share_with_sarvam=true). |
 | Calls | POST /calls with conversation_id and mode voice or video. GET /calls/{id}. POST /calls/{id}/accept, /reject or /end. |
 

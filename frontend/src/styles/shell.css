@@ -26,6 +26,7 @@
   background: #3d1d0db8;
   backdrop-filter: blur(22px);
 }
+.wordmark img { display:inline-block; vertical-align:middle; width:1.14em; height:1.14em; margin:0 .23em .1em 0; border-radius:25%; }
 .wordmark {
   width: fit-content;
   font: 400 clamp(1.8rem, 2.35vw, 2.8rem)/1 var(--font-display);

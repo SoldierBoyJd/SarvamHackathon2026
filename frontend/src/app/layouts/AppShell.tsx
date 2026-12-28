@@ -19,7 +19,7 @@ const shortcuts = FAMILY_ROOMS.filter(r => ['/conversations', '/memories', '/tog
 function Wordmark() {
   return (
     <NavLink to="/" className="wordmark" aria-label={BRAND.name + ' home'}>
-      {BRAND.name}
+      <img src="/apnaa-192.png" width="44" height="44" alt="" />{BRAND.name}
     </NavLink>
   );
 }
@@ -125,14 +125,15 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
         </div>
         <NavLink className="glass-link" to="/family">Our family <CornerDownRight size={17} /></NavLink>
       </header>
-      <RoomInteractions room={destination}>
-      <ParticleScene destination={destination} paused={showWorld || !!session}>
+      {pathname.replace(/\/+$/, '') === '/roots' ? <main className="roots-main" inert={showWorld || leaving}
+        hidden={showWorld} data-transition={leaving ? 'leaving' : 'entering'}><Outlet /></main> : <RoomInteractions room={destination}>
+      <ParticleScene destination={destination} paused={showWorld || !!session} covered={thread && compactChat}>
         <main className="shell-main" inert={showWorld || leaving} aria-hidden={showWorld}
           data-transition={leaving ? 'leaving' : 'entering'}>
           <div className={home ? 'home-content' : 'room-transition'} key={pathname}><Outlet /></div>
         </main>
       </ParticleScene>
-      </RoomInteractions>
+      </RoomInteractions>}
       {(!thread || !compactChat || showWorld) && <div className="floating-nav" ref={dock}>
         <button aria-label="Open menu" aria-haspopup="dialog" onClick={() => setPanel('menu')}><Menu /></button>
         <Wordmark />

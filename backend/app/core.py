@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     vapid_private_key: SecretStr = SecretStr("")
     vapid_public_key: str = ""
     vapid_subject: str = ""
+    reminder_secret: SecretStr = SecretStr("")
 
     @field_validator("origins", mode="before")
     @classmethod
@@ -96,6 +97,11 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 async def transaction():
     async with sessions.begin() as db:
         yield db
+    if change := db.info.get("roots_updates"):
+        from .realtime import notify
+
+        recipients, fid = change
+        notify(recipients, None, {"type": "roots", "family": fid})
     if users := db.info.get("directory_updates"):
         from .realtime import notify
 

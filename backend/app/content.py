@@ -13,11 +13,15 @@ from .core import DB, check, now
 from .devices import Envelope, bound
 from .families import permit
 from .messages import Limit
-from .models import Answer, Attachment, Entry, Link, Revision
+from .models import Answer, Attachment, Entry, Link, Member, Revision
 
 router = APIRouter()
-Section = Literal["memories", "activities", "events"]
+Section = Literal["memories", "activities", "events", "roots"]
 kinds = {
+    "roots": [
+        "profile", "person", "connection", "binding", "theme", "origin",
+        "tradition", "recipe", "question", "story", "milestone",
+    ],
     "memories": ["milestones", "voice_stories", "recipes", "everyday", "travel"],
     "activities": ["daily_question", "photo_challenge", "trivia", "recipe_swap"],
     "events": ["birthday", "anniversary", "gathering", "milestone"],
@@ -124,11 +128,29 @@ async def validate_media(db, fid, ids):
         check(len(valid.all()) == len(ids), 422, "invalid_media")
 
 
+async def roots_changed(db, fid, uid):
+    # Notify other members after commit. The writer already has the saved version.
+    users = await db.scalars(
+        select(Member.user_id).where(Member.family_id == fid, Member.user_id != uid)
+    )
+    db.info["roots_updates"] = (set(users), str(fid))
+
+
 @router.post("/families/{fid}/{section}", status_code=201)
 async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> View:
     bound(s)
-    await permit(db, fid, s.user_id)
+    roots = section == "roots"
+    singleton = roots and body.kind in {"theme", "profile"}
+    admin = roots and body.kind in {"theme", "binding"}
+    await permit(db, fid, s.user_id, "administrator" if admin else "member", lock=singleton)
     check(body.kind in kinds[section], 422, "kind")
+    if singleton:
+        q = select(Entry.id).where(
+            Entry.family_id == fid, Entry.section == section, Entry.kind == body.kind
+        )
+        if body.kind == "profile":
+            q = q.where(Entry.author_id == s.user_id)
+        check(not await db.scalar(q.limit(1)), 409, "already_exists")
     ids = body.attachment_ids
     await validate_media(db, fid, ids)
     e = Entry(family_id=fid, author_id=s.user_id, section=section, kind=body.kind, day=body.day)
@@ -136,6 +158,8 @@ async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> V
     await db.flush()
     db.add_all(Link(entry_id=e.id, attachment_id=i) for i in ids)
     db.add(Revision(entry_id=e.id, version=1, ciphertext=body.ciphertext))
+    if roots:
+        await roots_changed(db, fid, s.user_id)
     return (await views(db, [e]))[0]
 
 
@@ -162,7 +186,14 @@ async def one(section: Section, eid: UUID, s: Auth, db: DB) -> View:
 @router.patch("/{section}/{eid}")
 async def edit(section: Section, eid: UUID, body: Edit, s: Auth, db: DB) -> View:
     e = await lookup(db, s, section, eid, True)
-    check(e.author_id == s.user_id)
+    if section == "roots":
+        check(body.kind == e.kind, 422, "kind")
+        if e.kind == "profile":
+            check(e.author_id == s.user_id)
+        elif e.author_id != s.user_id or e.kind in {"theme", "binding", "connection"}:
+            await permit(db, e.family_id, s.user_id, "administrator")
+    else:
+        check(e.author_id == s.user_id)
     check(e.version == body.version and not e.completed_at, 409, "stale")
     check(body.kind in kinds[section], 422, "kind")
     if body.attachment_ids is not None:
@@ -172,14 +203,20 @@ async def edit(section: Section, eid: UUID, body: Edit, s: Auth, db: DB) -> View
     e.day, e.kind = body.day, body.kind
     e.version += 1
     db.add(Revision(entry_id=e.id, version=e.version, ciphertext=body.ciphertext))
+    if section == "roots":
+        await roots_changed(db, e.family_id, s.user_id)
     return (await views(db, [e]))[0]
 
 
 @router.delete("/{section}/{eid}")
 async def remove(section: Section, eid: UUID, s: Auth, db: DB) -> bool:
     e = await lookup(db, s, section, eid, True)
-    if e.author_id != s.user_id:
+    if e.author_id != s.user_id or (
+        section == "roots" and e.kind in {"person", "connection", "theme", "binding"}
+    ):
         await permit(db, e.family_id, s.user_id, "administrator")
+    if section == "roots":
+        await roots_changed(db, e.family_id, s.user_id)
     await db.execute(sql_delete(Link).where(Link.entry_id == eid))
     await db.execute(sql_delete(Revision).where(Revision.entry_id == eid))
     await db.execute(sql_delete(Answer).where(Answer.entry_id == eid))

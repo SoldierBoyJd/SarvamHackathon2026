@@ -19,6 +19,8 @@
 .chat-layout section { min-height: 0; }
 .chat-layout header { gap: 10px; }
 .chat-layout p { overflow-wrap: anywhere; }
+.chat-layout .message-arrival { content-visibility: auto; contain-intrinsic-block-size: auto 90px; }
+.chat-layout .message-scroll { overscroll-behavior: contain; }
 .chat-layout * { scrollbar-color: #fcddc080 transparent; scrollbar-width: thin; }
 @media (min-width: 768px) { .room-shell .shell-main:has(.chat-layout) { padding-bottom: 0; } }
 .room-transition .heirloom-book { margin-bottom: clamp(36px, 6vh, 72px); }

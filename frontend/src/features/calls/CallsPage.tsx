@@ -2,9 +2,10 @@ import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Clock, Phone, ShieldCheck, Users, Video } from 'lucide-react';
+import { Clock, Phone, UserPlus, Users, Video } from 'lucide-react';
 import { apnaaApi } from '@/services/apnaaApi';
 import { familyService } from '@/services/familyService';
+import { InvitationModal, InviteSomeone } from '@/features/families/Invitations';
 import { Avatar } from '@/components/media/Avatar';
 import { ListRowsSkeleton } from '@/components/feedback/Skeleton';
 import { EmptyState } from '@/components/feedback/EmptyState';
@@ -41,6 +42,8 @@ const FAMILY_ROOMS = [
 
 export const CallsPage: React.FC = () => {
   const startOutgoingCall = useCallStore(state => state.startOutgoingCall);
+  const [inviting, setInviting] = React.useState(false);
+  const directList = React.useRef<HTMLElement>(null);
   const [group,setGroup] = React.useState(false);
   const [selected,choose] = React.useState<string[]>([]);
   const { data: members = [], isLoading: loadingMembers } = useQuery({
@@ -50,6 +53,8 @@ export const CallsPage: React.FC = () => {
 
   const home = useFamilyHome();
   const selfId = home?.user.id ?? 'member-aarav';
+  const role = members.find(member => member.id === selfId)?.familyRole;
+  const canInvite = home && (role === 'owner' || role === 'administrator');
   const history = useQuery({
     queryKey:['call-history',home?.active.id], queryFn:() => apnaaApi.callHistory(home!.active.id),
     enabled:!!home,
@@ -64,11 +69,19 @@ export const CallsPage: React.FC = () => {
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Voice & video" title={<><em>Family</em> Calls</>}
         description="Call someone directly or gather up to six people for a family conversation.">
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#9FD1B9]/30 bg-[#3B6654]/25 px-3 py-1.5 text-xs font-medium text-[#A9D1BE]">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          {home ? 'Voice & video calls' : 'Demo calls'}
-        </span>
+        <div className="family-actions flex flex-wrap gap-2">
+          <Button icon={<Phone size={16}/>} onClick={() => {
+            directList.current?.focus({preventScroll:true});
+            directList.current?.scrollIntoView({block:'start'});
+          }}>Choose someone</Button>
+          {canInvite && <Button icon={<UserPlus size={16}/>} onClick={() => setInviting(true)}>
+            Invite family member
+          </Button>}
+        </div>
       </RoomIntro>
+      {inviting && canInvite && <InvitationModal title={'Invite to ' + home.active.name} close={() => setInviting(false)}>
+        <InviteSomeone family={home.active}/>
+      </InvitationModal>}
 
       {home && callableMembers.length > 1 && <section data-room-action="group" tabIndex={-1} className="family-dial">
         <div><h2>Gather the family</h2>
@@ -129,7 +142,7 @@ export const CallsPage: React.FC = () => {
 
       {/* Direct Call List */}
       <section
-        data-room-action="direct" tabIndex={-1} aria-label="Call a family member"
+        ref={directList} style={{scrollMarginTop:'var(--bar-height)'}} data-room-action="direct" tabIndex={-1} aria-label="Call a family member"
         className="mt-6 rounded-[24px] border border-white/12 bg-[var(--room-panel)]/76 p-5 text-[var(--room-text)] shadow-[0_20px_50px_rgba(0,0,0,0.45)] backdrop-blur-xl sm:p-6"
       >
         <h2 className="font-display text-xl font-medium text-[var(--room-text)]">
@@ -146,7 +159,7 @@ export const CallsPage: React.FC = () => {
             <EmptyState
               icon={<Phone className="h-5 w-5" />}
               title="No family members to call yet"
-              description="Invite family members to your home to start encrypted voice and video calls."
+              description={canInvite ? "Invite someone to your family to make your first call." : "Ask a family owner or administrator to invite someone."}
             />
           ) : callableMembers.map((member) => (
             <div

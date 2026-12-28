@@ -2,12 +2,12 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { createApnaaAuth } from '@/services/apnaaAuth';
-import { ApiError, apnaaApi, setLiveSessionActive } from '@/services/apnaaApi';
+import { ApiError, apnaaApi, setLiveSessionActive, type Account } from '@/services/apnaaApi';
 
 type Client = ReturnType<typeof createApnaaAuth>;
 type Session =
-  | { kind: 'loading' | 'guest' | 'recovery' | 'demo' }
-  | { kind: 'member'; name: string };
+  | { kind: 'loading' | 'guest' | 'recovery' | 'demo' | 'unavailable' }
+  | { kind: 'member'; name: string; account?: Account };
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -45,6 +45,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const queries = useQueryClient();
+  const channel = useRef<BroadcastChannel | null>(null);
+
+  useEffect(() => {
+    if (demoAvailable || typeof BroadcastChannel === 'undefined') return;
+    const events = new BroadcastChannel('apnaa-session');
+    channel.current = events;
+    events.onmessage = () => window.dispatchEvent(new Event('apnaa:check-session'));
+    return () => { events.close(); channel.current = null; };
+  }, []);
 
   useEffect(() => {
     if (demoAvailable) return;
@@ -58,15 +67,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async function start() {
       if (!url || !key) return fail('Account setup is incomplete. Please contact the site administrator.');
       // Start the session request while the provider SDK downloads.
-      const profile = callback ? null : apnaaApi.me().then(
+      const profile = callback ? null : apnaaApi.me(true).catch(async error => {
+        if (error instanceof ApiError && error.status < 500) throw error;
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        if (disposed) throw error;
+        return apnaaApi.me(true);
+      }).then(
         user => ({ user }), error => ({ error }),
       );
       const { createApnaaAuth } = await import('@/services/apnaaAuth');
       if (disposed) return;
-      client.current = createApnaaAuth((name, recovering) => {
+      client.current = createApnaaAuth((name, recovering, account) => {
         if (disposed) return;
         setError('');
-        setSession(recovering ? { kind: 'recovery' } : { kind: 'member', name });
+        if (!recovering) channel.current?.postMessage('sign-in');
+        setSession(recovering ? { kind: 'recovery' } : { kind: 'member', name, account });
       }, () => fail('We couldn’t start your Apnaa session. Check your connection and sign in again.'));
 
       if (callback) {
@@ -83,10 +98,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await profile;
         if (!result || disposed) return;
         if ('error' in result) throw result.error;
-        setSession({ kind: 'member', name: result.user.name });
+        // Start the directory request alongside the signed-in UI download.
+        if (!result.user.families) void queries.prefetchQuery({
+          queryKey: ['initial-families', result.user.id], queryFn: apnaaApi.families, retry: false,
+        });
+        setSession({ kind: 'member', name: result.user.name, account: result.user });
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) fail('');
-        else fail('We couldn’t reach the Apnaa server. Check your connection and try again.');
+        else setSession({ kind: 'unavailable' });
       }
     }
     start().catch(() => fail('Account services could not start. Check the sign-in configuration.'));
@@ -110,12 +129,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession({ kind: 'guest' });
       setError('Your session expired. Please sign in again.');
     }
-    async function check() {
-      if (document.hidden) return;
+    let checkedAt = Date.now();
+    let checking = false;
+    async function check(event: Event) {
+      if (checking || disposed) return;
+      if (event.type === 'focus' && (document.hidden || Date.now() - checkedAt < 300_000)) return;
+      checking = true;
       try {
-        await apnaaApi.me();
+        const account = await apnaaApi.me();
+        if (disposed) return;
+        if (session.kind === 'member' && session.account &&
+          (session.account.id !== account.id || session.account.expires !== account.expires)) {
+          location.reload();
+          return;
+        }
+        checkedAt = Date.now();
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) expired();
+      } finally {
+        checking = false;
       }
     }
     // An idle tab must not keep the database awake. Recheck when the user returns.
@@ -141,6 +173,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try { sessionStorage.removeItem(demoKey); } catch { /* memory only */ }
     } else {
       await client.current?.logout();
+      channel.current?.postMessage('sign-out');
     }
     queries.clear();
     setSession({ kind: 'guest' });
@@ -158,7 +191,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return <Context.Provider value={{
     session, client: client.current, demoAvailable, enterDemo, logout, error, clearError,
-    finishRecovery: () => setSession({ kind: 'guest' }),
+    finishRecovery: () => {
+      channel.current?.postMessage('recovery');
+      setSession({ kind: 'guest' });
+    },
   }}>{children}</Context.Provider>;
 }
 

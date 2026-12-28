@@ -4,15 +4,18 @@ import asyncio
 import base64
 import json
 import logging
+import secrets
+from datetime import timedelta
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import requests
 from cryptography.hazmat.primitives.asymmetric import ec
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import Field, field_validator
 from pywebpush import WebPushException, webpush
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .auth import Auth
@@ -89,14 +92,24 @@ class Subscription(Input):
 @router.get("/status")
 async def status(s: Auth, db: DB):
     sub = await db.get(PushSubscription, bound(s))
-    return {"public_key": cfg.vapid_public_key if enabled() else None, "subscribed": bool(sub)}
+    return {
+        "public_key": cfg.vapid_public_key if enabled() else None,
+        "subscribed": bool(sub),
+        "reminder": sub.reminder if sub else "off",
+        "reminders_ready": len(cfg.reminder_secret.get_secret_value()) >= 32,
+    }
 
 
 @router.post("/subscribe")
 async def subscribe(body: Subscription, s: Auth, db: DB) -> bool:
     did = bound(s)
     check(enabled(), 503, "push_unconfigured")
-    values = {"endpoint": body.endpoint, **body.keys.model_dump(), "updated_at": now()}
+    values = {
+        "endpoint": body.endpoint,
+        **body.keys.model_dump(),
+        "updated_at": now(),
+        "reminder": "off",
+    }
     await db.execute(
         insert(PushSubscription)
         .values(device_id=did, **values)
@@ -109,6 +122,75 @@ async def subscribe(body: Subscription, s: Auth, db: DB) -> bool:
 async def unsubscribe(s: Auth, db: DB) -> bool:
     await db.execute(delete(PushSubscription).where(PushSubscription.device_id == bound(s)))
     return True
+
+
+class Reminder(Input):
+    cadence: Literal["off", "weekly", "twice", "daily"]
+
+
+@router.post("/reminders")
+async def set_reminder(body: Reminder, s: Auth, db: DB) -> bool:
+    if body.cadence != "off":
+        check(enabled() and len(cfg.reminder_secret.get_secret_value()) >= 32, 503, "unconfigured")
+    changed = await db.scalar(
+        update(PushSubscription)
+        .where(PushSubscription.device_id == bound(s))
+        .values(reminder=body.cadence)
+        .returning(PushSubscription.device_id)
+    )
+    check(changed, 409, "subscribe_first")
+    return True
+
+
+@router.post("/reminders/dispatch")
+async def send_reminders(request: Request):
+    secret = cfg.reminder_secret.get_secret_value()
+    check(
+        len(secret) >= 32
+        and secrets.compare_digest(
+            request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
+        ),
+        403,
+        "forbidden",
+    )
+    check(enabled(), 503, "push_unconfigured")
+    stamp = now()
+    today = (stamp + timedelta(hours=5, minutes=30)).date()
+    due = ["daily"]
+    if today.weekday() in (2, 6):
+        due.append("twice")
+    if today.weekday() == 6:
+        due.append("weekly")
+
+    # Claim before sending. Concurrent triggers and scheduler retries cannot double-send.
+    sub = PushSubscription
+    async with sessions.begin() as db:
+        rows = (
+            await db.scalars(
+                update(sub)
+                .where(
+                    sub.reminder.in_(due),
+                    sub.reminded_on.is_distinct_from(today),
+                    select(Session.id)
+                    .join(Device, Device.id == Session.device_id)
+                    .where(
+                        Device.id == sub.device_id,
+                        Device.revoked_at.is_(None),
+                        Session.user_id == Device.user_id,
+                        Session.revoked.is_(False),
+                        Session.expires > stamp,
+                    )
+                    .exists(),
+                )
+                .values(reminded_on=today)
+                .returning(sub)
+                .execution_options(synchronize_session=False)
+            )
+        ).all()
+    payload = json.dumps({"type": "reminder", "card": today.toordinal() % 6})
+    for i in range(0, len(rows), 16):
+        await asyncio.gather(*(dispatch(row, payload) for row in rows[i : i + 16]))
+    return {"claimed": len(rows)}
 
 
 class NoRedirect(requests.Session):

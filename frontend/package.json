@@ -12,6 +12,8 @@
     "test:calls": "node scripts/calls.browser.mjs",
     "test:translation": "node scripts/translation.browser.mjs",
     "test:memories": "node scripts/memories.browser.mjs",
+    "test:first-screen": "node scripts/first-screen.browser.mjs",
+    "test:mobile-performance": "node scripts/mobile-performance.browser.mjs",
     "deploy": "npm run build && node scripts/prepare-cf.mjs && cf deploy --prebuilt"
   },
   "dependencies": {

@@ -47,7 +47,7 @@ async function photo(blob: Blob, previewOnly = false) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-async function prepare(file: File): Promise<MemoryFile> {
+export async function prepare(file: File): Promise<MemoryFile> {
   if (!file.size) throw new Error('This file is empty.');
   if (file.size > MAX_BYTES) throw new Error('Choose a file smaller than 25 MB.');
   const item: MemoryFile = {

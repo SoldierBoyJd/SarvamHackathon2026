@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
-import { ApiError, apnaaApi } from './apnaaApi';
+import { ApiError, apnaaApi, type Account } from './apnaaApi';
 
 /** Instantiate once at the live application's root, including redirect routes. */
 export function createApnaaAuth(
-  onSession: (name: string, recovering: boolean) => void,
+  onSession: (name: string, recovering: boolean, account?: Account) => void,
   onError: (error: unknown) => void,
 ) {
   const memory = new Map<string, string>();
@@ -14,6 +14,7 @@ export function createApnaaAuth(
       auth: {
         flowType: 'pkce',
         detectSessionInUrl: false,
+        autoRefreshToken: false,
         storage: {
           // Only the one-time PKCE verifier needs to survive a same-tab redirect.
           getItem: key => key.endsWith('-code-verifier')
@@ -35,7 +36,7 @@ export function createApnaaAuth(
   let lastToken: string | undefined;
   let recovering = false;
   const { data } = auth.onAuthStateChange((event, session) => {
-    if (!session || session.access_token === lastToken) return;
+    if (event === 'TOKEN_REFRESHED' || !session || session.access_token === lastToken) return;
     pending = pending.then(async () => {
       // Events can come from another tab. Only the tab holding the provider
       // session should exchange a token or respond to a recovery link.
@@ -55,7 +56,7 @@ export function createApnaaAuth(
       const fullName = session.user.user_metadata.full_name;
       const name = typeof fullName === 'string' ? fullName.trim().slice(0, 80) : '';
       if (!user.name && name) await apnaaApi.rename(name).catch(() => undefined);
-      onSession(user.name || name, false);
+      onSession(user.name || name, false, { ...user, name: user.name || name });
     }).catch(error => {
       lastToken = undefined;
       onError(error);
@@ -98,6 +99,10 @@ export function createApnaaAuth(
     },
     async updatePassword(password: string) {
       if (!recovering) throw new Error('invalid_recovery');
+      const { data } = await auth.getSession();
+      if (!data.session) throw new Error('expired_recovery');
+      // Invalidate durable app sessions before committing a new provider password.
+      await apnaaApi.revokeSessions(data.session.access_token);
       const { error } = await auth.updateUser({ password });
       if (error) throw error;
       await clearProvider();
@@ -111,7 +116,12 @@ export function createApnaaAuth(
           if (!(error instanceof ApiError && error.status === 401)) throw error;
         }
       }
-      await clearProvider();
+      // The server cookie has already been revoked, even if Supabase is offline.
+      await clearProvider().catch(() => {
+        memory.clear();
+        lastToken = undefined;
+        recovering = false;
+      });
     },
     dispose() {
       data.subscription.unsubscribe();

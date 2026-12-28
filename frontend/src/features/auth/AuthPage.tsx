@@ -5,7 +5,7 @@ import {
   ArrowLeft, ArrowRight, Check, DoorOpen, Eye, EyeOff, KeyRound, LoaderCircle,
   LockKeyhole, Mail, MailCheck, Sprout, UserRound,
 } from 'lucide-react';
-import { ThemeSwitch } from '@/components/navigation/FamilySidebar';
+import { ThemeSwitch } from '@/components/navigation/ThemeSwitch';
 import { useAuth } from './AuthProvider';
 import { AuthScene } from './AuthScene';
 import './auth.css';
@@ -14,7 +14,7 @@ const pages = {
   login: ['Welcome back', 'Sign in to your family space.', 'Sign in'],
   signup: ['Create your account', 'Make a home for your family’s stories.', 'Create account'],
   'forgot-password': ['Forgot your password?', 'Enter your email and we’ll send you a reset link.', 'Send reset link'],
-  'reset-password': ['Set a new password', 'Choose a password you haven’t used before.', 'Update password'],
+  'reset-password': ['Set a new password', 'Submitting signs you out of Apnaa on all devices. Choose a new password.', 'Update password'],
   'check-email': ['Check your inbox', '', ''],
 };
 
@@ -196,10 +196,11 @@ function AuthForm({ page }: { page: Page }) {
 }
 
 export function AuthPage({ page, destination }: { page: Page; destination: string }) {
-  const { demoAvailable, enterDemo } = useAuth();
+  const { demoAvailable, enterDemo, session } = useAuth();
   const navigate = useNavigate();
   return <main className="auth-layout">
-    <AuthScene room={page === 'login' ? 'home' : page === 'signup' ? 'together' : 'memories'} />
+    <AuthScene key={page} preview={page === 'login' || page === 'signup'}
+      room={page === 'login' ? 'home' : page === 'signup' ? 'together' : 'memories'} />
     <section className="auth-panel">
       <header className="auth-tools">
         <ThemeSwitch />
@@ -208,7 +209,9 @@ export function AuthPage({ page, destination }: { page: Page; destination: strin
           navigate(destination, { replace: true });
         }}><DoorOpen size={17}/> Explore demo</button>}
       </header>
-      <AuthForm key={page} page={page} />
+      {session.kind === 'loading'
+        ? <div className="auth-content text-center" role="status">Opening Apnaa…</div>
+        : <AuthForm key={page} page={page} />}
       {demoAvailable && <small className="auth-preview">Preview mode · Account services aren’t connected</small>}
     </section>
   </main>;

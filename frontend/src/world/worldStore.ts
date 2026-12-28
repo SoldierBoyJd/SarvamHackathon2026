@@ -24,7 +24,9 @@ interface WorldState {
   refreshDeviceTier: () => void;
 }
 
-const initialWebGL = detectWebGLSupport();
+// Creating and losing a throwaway context on the login path stalls some
+// mobile GPUs. enable3D performs the real context check on demand.
+const initialWebGL = typeof WebGL2RenderingContext !== 'undefined';
 const initialTier = detectDeviceTier(initialWebGL);
 const initialPrefer2D =
   typeof window !== 'undefined' && window.localStorage.getItem('fs_prefer_2d') !== 'false';

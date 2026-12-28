@@ -17,6 +17,54 @@ const vite = await createServer({
 after(() => vite.close());
 const api = await vite.ssrLoadModule('/src/services/apnaaApi.ts');
 const { familyService, publishEntry, respond } = await vite.ssrLoadModule('/src/services/familyService.ts');
+const kin = await vite.ssrLoadModule('/src/features/roots/kin.ts');
+const calendar = await vite.ssrLoadModule('/src/services/calendar.ts');
+
+test('calendar links and files preserve civil dates, UTC times, recurrence and privacy', () => {
+  const event = {id:'home', date:'2028-02-29', title:'चाय, tea;\r\nATTENDEE:x' + '🌞'.repeat(42),
+    repeat:'WEEKLY', place:'New Delhi', notes:'private'};
+  const file = calendar.calendarFile(event);
+  assert.ok(file.includes('DTSTART;VALUE=DATE:20280229\r\nDTEND;VALUE=DATE:20280301'));
+  assert.ok(file.includes('RRULE:FREQ=WEEKLY'));
+  assert.ok(!file.includes('\r\nATTENDEE:') && !file.includes('private'));
+  assert.ok(file.split('\r\n').every(line => Buffer.byteLength(line) <= 75));
+  const google = new URL(calendar.googleCalendar(event));
+  assert.equal(google.hostname, 'calendar.google.com');
+  assert.equal(google.searchParams.get('dates'), '20280229/20280301');
+  assert.equal(google.searchParams.get('text'), event.title);
+  assert.equal(google.searchParams.get('recur'), 'RRULE:FREQ=WEEKLY');
+  assert.ok(!google.href.includes('private'));
+  const timed = {...event, startsAt:'2028-02-29T05:00:00+05:30',minutes:90};
+  const dates = '20280228T233000Z/20280229T010000Z';
+  assert.equal(new URL(calendar.googleCalendar(timed)).searchParams.get('dates'), dates);
+  assert.ok(calendar.calendarFile(timed).includes('DTSTART:' + dates.replace('/','\r\nDTEND:')));
+});
+test('Roots resolves multilingual kinship from the viewer and prevents broken family links', () => {
+  const person = (id,gender) => ({kind:'person',id,data:{title:id,gender},files:[]});
+  const link = (from,to,relation='parent') => ({kind:'connection',id:from+to,data:{from,to,relation}});
+  const family = [person('mother','f'),person('nani','f'),person('brother','m'),person('uncle','m'),
+    link('mother','me'),link('mother','brother'),link('nani','mother'),link('uncle','mother','sibling')];
+  const accounts = [{id:'me',name:'Nisha'}];
+  const {people,edges} = kin.buildTree(family,accounts);
+  const name = (id,language) => kin.relationship(people.get(id),'me',people,edges,language);
+  assert.equal(name('mother',1),'મમ્મી');
+  assert.equal(name('uncle',2),'मामाजी');
+  assert.equal(name('nani',0),'Maternal grandmother');
+  assert.equal(name('brother',0),'Sibling');
+  assert(kin.problem(edges,'nani','nani','parent'));
+  assert(kin.problem(edges,'me','nani','step'));
+  assert(kin.problem(edges,'me','mother','adoptive'));
+  assert.deepEqual([...kin.familyLine(edges,'me',true)],['me','mother','nani']);
+  const {points} = kin.layout([...people.values()],edges,'me');
+  assert(points.get('nani').y < points.get('mother').y);
+  assert.equal(points.get('me').y,points.get('brother').y);
+  const linked=kin.buildTree([...family,{kind:'binding',data:{from:'mother',to:'ma'}}],
+    [...accounts,{id:'ma',name:'Maya'}]);
+  assert(!linked.people.has('mother'));
+  assert(linked.edges.find(e=>e.from==='ma'&&e.to==='me'));
+  const removed=kin.buildTree(family.filter(l=>l.id!=='mother'),accounts);
+  assert(!removed.edges.length);
+});
 const user = { id: 'test-user', name: 'Test' };
 const device = { id: 'current', user_id: user.id };
 const stub = handler => {
@@ -24,7 +72,7 @@ const stub = handler => {
     assert.ok(url.startsWith('/api/v1/'));
     const path = url.slice(8).split('?')[0];
     if (path === 'devices/current') return Response.json(device);
-    return Response.json(await handler(path, init.body && JSON.parse(init.body)));
+    return Response.json(await handler(path, init.body && JSON.parse(init.body), new URLSearchParams(url.split('?')[1])));
   };
 };
 
@@ -126,6 +174,20 @@ test('queued messages survive a failed acknowledgement and retry with the same o
   assert.equal(sent.text, message.text);
   assert.deepEqual(sent.attachments, message.attachments);
   assert.deepEqual(sent.replyTo, message.replyTo);
+  const cursors = [];
+  stub((path, body, params) => {
+    if (path.endsWith('/members')) return [user];
+    assert.equal(path, 'conversations/chat/messages');
+    cursors.push(params.get('cursor'));
+    const id = cursors.length === 1 ? 'first' : 'second';
+    return { items: cursors.length > 2 ? [] : [{...ack,id}], cursor: 7 * cursors.length };
+  });
+  const previous = await familyService.getMessageHistory('chat');
+  const appended = await familyService.getMessageHistory('chat',previous);
+  const unchanged = await familyService.getMessageHistory('chat',appended);
+  assert.deepEqual(cursors,['0','7','14']);
+  assert.deepEqual(unchanged.items.map(m=>m.id), ['first','second']);
+  assert.equal(unchanged.items,appended.items);
 });
 
 test('memory notes, offline copies, answers and attendance survive a refetch', async () => {

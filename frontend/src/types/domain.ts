@@ -171,6 +171,8 @@ export interface TogetherEvent {
   title: string;
   kind: 'birthday' | 'anniversary' | 'gathering' | 'milestone';
   dateIso: string;
+  startsAt?: string;
+  minutes?: number;
   dateLabel: string;
   daysAway: number;
   locationOrMode: string;

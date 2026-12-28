@@ -1,10 +1,12 @@
+import { ThemeSwitch } from './ThemeSwitch';
+export { ThemeSwitch };
 import { SignOutButton } from '@/features/auth/SignOutButton';
 import { EmptyState } from '@/components/feedback/EmptyState';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { NavLink } from 'react-router-dom';
 import {
   Home, MessageCircleHeart, Phone, BookImage, Gamepad2, CalendarHeart, Users, Sprout,
-  ArrowUpRight, Bot, Settings, Search, Sun, Moon, Box, Bell, Pause, Play, X,
+  ArrowUpRight, Bot, Settings, Search, Box, Bell, Pause, Play, X,
 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -20,6 +22,7 @@ export const FAMILY_ROOMS = [
   { to: '/memories', label: 'Memories', icon: BookImage },
   { to: '/activities', label: 'Activities', icon: Gamepad2 },
   { to: '/together', label: 'Together', icon: CalendarHeart },
+  { to: '/roots', label: 'Our Roots', icon: Sprout },
   { to: '/family', label: 'Family', icon: Users },
 ];
 
@@ -27,17 +30,6 @@ const extras = [
   { to: '/ai-companion', label: 'AI helper', icon: Bot },
   { to: '/settings', label: 'Settings & privacy', icon: Settings },
 ];
-
-export function ThemeSwitch({ label = false }: { label?: boolean }) {
-  const setTheme = useAppPreferences(s => s.setTheme);
-  return (
-    <button className="theme-switch" aria-label="Toggle light and dark mode" title="Toggle light and dark mode"
-      onClick={() => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')}>
-      <Sun size={18} /><Moon size={18} />
-      {label && 'Change theme'}
-    </button>
-  );
-}
 
 export type Panel = 'menu' | 'search' | 'updates';
 

@@ -1,6 +1,8 @@
+import { CalendarActions } from '@/components/CalendarActions';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarHeart, Check, MapPin, Plus, Cake, Sparkles, Users, X } from 'lucide-react';
 import { familyService, daysUntil, publishEntry, respond } from '@/services/familyService';
@@ -21,10 +23,12 @@ export const TogetherPage: React.FC = () => {
   const events = initialEvents;
   const setEvents = (update: (items: TogetherEvent[]) => TogetherEvent[]) =>
     queries.setQueryData<TogetherEvent[]>(['together-events'], current => update(current ?? []));
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [title, setTitle] = React.useState('');
-  const [dateLabel, setDateLabel] = React.useState('');
-  const [locationOrMode, setLocationOrMode] = React.useState('Group Video Table');
+  const plan = useLocation().state?.tradition;
+  const [modalOpen, setModalOpen] = React.useState(!!plan);
+  const [title, setTitle] = React.useState<string>(plan?.title ?? '');
+  const [minutes, setMinutes] = React.useState(60);
+  const [dateLabel, setDateLabel] = React.useState<string>(plan?.date ? plan.date + 'T12:00' : '');
+  const [locationOrMode, setLocationOrMode] = React.useState<string>(plan?.place || 'Group Video Table');
   const [notes, setNotes] = React.useState('');
 
   const toggleRsvp = async (eventId: string) => {
@@ -58,6 +62,8 @@ export const TogetherPage: React.FC = () => {
       title: title.trim(),
       kind: 'gathering',
       dateIso: dateLabel.slice(0, 10),
+      startsAt: new Date(dateLabel).toISOString(),
+      minutes,
       dateLabel: new Date(dateLabel).toLocaleString(),
       daysAway: daysUntil(dateLabel),
       locationOrMode: locationOrMode.trim() || 'Family Video Call',
@@ -73,6 +79,7 @@ export const TogetherPage: React.FC = () => {
     setModalOpen(false);
     setTitle('');
     setDateLabel('');
+    setMinutes(60);
     setNotes('');
     pushToast('Added to the shared family calendar.', 'success');
   };
@@ -128,6 +135,9 @@ export const TogetherPage: React.FC = () => {
                     {evt.rsvpMemberIds.length} joining
                   </span>
                 </div>
+                <CalendarActions event={{ id: evt.id, title: evt.title, date: evt.dateIso, startsAt: evt.startsAt,
+                  minutes: evt.minutes, place: evt.locationOrMode,
+                  repeat: ['birthday','anniversary'].includes(evt.kind) ? 'YEARLY' : undefined }}/>
               </div>
             </div>
 
@@ -153,7 +163,7 @@ export const TogetherPage: React.FC = () => {
         >
           <form
             onSubmit={handleAddEvent}
-            className="w-full max-w-md rounded-[var(--radius-lg)] bg-[var(--bg-surface)] p-6 text-[var(--ink-primary)] shadow-[var(--shadow-elevated)]"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-[var(--radius-lg)] bg-[var(--bg-surface)] p-6 text-[var(--ink-primary)] shadow-[var(--shadow-elevated)]"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display text-2xl font-medium">Plan a Gathering</h2>
@@ -196,6 +206,13 @@ export const TogetherPage: React.FC = () => {
                 />
               </div>
 
+              <div>
+                <label htmlFor="evt-duration" className="block text-xs font-medium text-[var(--ink-secondary)]">Duration</label>
+                <select id="evt-duration" value={minutes} onChange={e => setMinutes(Number(e.target.value))}
+                  className="mt-1 min-h-11 w-full rounded-[var(--radius-md)] border border-[var(--border-medium)] bg-[var(--bg-canvas)] px-3 text-sm">
+                  {[15,30,45,60,90,120,180].map(n => <option value={n} key={n}>{n} minutes</option>)}
+                </select>
+              </div>
               <div>
                 <label htmlFor="evt-loc" className="block text-xs font-medium text-[var(--ink-secondary)]">
                   Where

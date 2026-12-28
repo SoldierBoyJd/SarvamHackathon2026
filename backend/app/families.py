@@ -256,7 +256,11 @@ async def decide(
 async def cancel(db, fid, uid):
     await db.execute(
         update(HomeLink)
-        .where(HomeLink.family_id == fid, HomeLink.issuer == uid, HomeLink.state == "active")
+        .where(
+            HomeLink.family_id == fid,
+            HomeLink.issuer == uid,
+            HomeLink.state.in_(("active", "reserved", "opened", "requested")),
+        )
         .values(state="revoked", code_hash=None)
     )
     await db.execute(

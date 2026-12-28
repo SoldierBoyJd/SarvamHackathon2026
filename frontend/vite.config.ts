@@ -17,7 +17,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-data': ['@tanstack/react-query', 'dexie', 'zustand'],
+          'vendor-data': ['@tanstack/react-query', 'zustand'],
+          'vendor-storage': ['dexie'],
           'vendor-icons': ['lucide-react'],
         },
       },

@@ -30,7 +30,7 @@ class Address(Input):
 
 
 class Options(Input):
-    reusable: bool = False
+    reusable: Literal[False] = False
     replace: UUID | None = None
 
 
@@ -124,12 +124,11 @@ async def create_link(fid: UUID, body: Options, db: DB, s: Auth):
         old = await db.get(HomeLink, body.replace)
         check(old and old.family_id == fid, 404, "not_found")
         active(old)
-        body.reusable = old.reusable
     expires = now() + timedelta(hours=24)
     await db.execute(
         update(HomeLink)
         .where(HomeLink.code_hash.is_not(None), HomeLink.expires <= now())
-        .values(code_hash=None, state="expired")
+        .values(code_hash=None)
     )
     for _ in range(12):
         code = f"{secrets.randbelow(1000000):06d}"
@@ -162,12 +161,49 @@ async def create_link(fid: UUID, body: Options, db: DB, s: Auth):
     check(False, 503, "try_again")
 
 
+# Only "active" accepts the shared credentials. The remaining live states let
+# the first visitor finish signing in, submit once and await admin review.
+LIVE_LINKS = ("active", "reserved", "opened", "requested")
+
+
 def active(link):
-    check(link and link.state == "active" and link.expires > now(), 410, "closed")
+    check(link and link.state in LIVE_LINKS and link.expires > now(), 410, "closed")
 
 
 def proof(link, s):
-    return digest(f"request:{link.token_hash}:{s.user_id}")
+    return digest(f"request:{link.token_hash}:{s.user_id}:{s.id}")
+
+
+class LinkSecret(Input):
+    secret: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+def unused():
+    # Older versions left submitted requests and reusable links active.
+    return ~select(JoinRequest.id).where(JoinRequest.link_id == HomeLink.id).exists()
+
+
+@router.post("/open")
+async def open_invitation(body: LinkSecret, request: Request, db: DB):
+    # The browser posts the URL fragment. A plain GET from a link preview has
+    # no fragment. No family data or short-code lookup is exposed to guests.
+    ip = request.client.host if request.client else "unknown"
+    check(await check_rate(("open-link", ip), 60, 900), 429, "rate_limit")
+    receipt = secrets.token_urlsafe(32)
+    claimed = await db.scalar(
+        update(HomeLink)
+        .where(
+            HomeLink.token_hash == digest("link:" + body.secret),
+            HomeLink.state == "active",
+            HomeLink.expires > now(),
+            unused(),
+        )
+        .values(state="reserved", reusable=False, token_hash=digest("receipt:" + receipt))
+        .returning(HomeLink.id)
+        .execution_options(synchronize_session=False)
+    )
+    check(claimed, 410, "closed")
+    return {"receipt": receipt}
 
 
 @router.post("/preview")
@@ -176,13 +212,25 @@ async def preview(body: Secret, request: Request, db: DB, s: Auth):
     check(await check_rate(("lookup-ip", ip), 60, 900), 429, "rate_limit")
     if len(body.secret) == 6:
         check(await check_rate(("lookup", s.user_id), 5, 900), 429, "rate_limit")
-        condition = HomeLink.code_hash == digest("code:" + body.secret)
+        condition = (HomeLink.state == "active") & (
+            HomeLink.code_hash == digest("code:" + body.secret)
+        )
     else:
-        condition = HomeLink.token_hash == digest("link:" + body.secret)
-    link = await db.scalar(select(HomeLink).where(condition))
+        condition = (
+            (HomeLink.state == "active") & (HomeLink.token_hash == digest("link:" + body.secret))
+        ) | (
+            (HomeLink.state == "reserved")
+            & (HomeLink.token_hash == digest("receipt:" + body.secret))
+        )
+    link = await db.scalar(select(HomeLink).where(condition, unused()).with_for_update())
     active(link)
     family = await permit(db, link.family_id, link.issuer, "administrator")
     check(not await db.get(Member, (family.id, s.user_id)), 409, "already_joined")
+    # Keep the six digits reserved until expiry. Rotate the token so that no
+    # earlier preview or sign-in receipt can be used to submit a request.
+    link.state = "opened"
+    link.reusable = False
+    link.token_hash = digest("opened:" + secrets.token_urlsafe(32))
     issuer = await db.get(User, link.issuer)
     return {
         "id": link.id,
@@ -197,11 +245,13 @@ async def preview(body: Secret, request: Request, db: DB, s: Auth):
 async def apply(lid: UUID, body: Application, db: DB, s: Auth):
     link = await db.get(HomeLink, lid)
     active(link)
+    check(link.state == "opened", 410, "closed")
     check(secrets.compare_digest(body.proof.encode(), proof(link, s).encode()))
     fid = link.family_id
     await permit(db, fid, link.issuer, "administrator", True)
-    await db.refresh(link)
+    await db.refresh(link, with_for_update=True)
     active(link)
+    check(link.state == "opened", 410, "closed")
     check(not await db.get(Member, (fid, s.user_id)), 409, "already_joined")
     previous = await db.scalar(
         select(JoinRequest.id)
@@ -209,12 +259,13 @@ async def apply(lid: UUID, body: Application, db: DB, s: Auth):
         .where(
             HomeLink.family_id == fid,
             HomeLink.expires > now(),
-            HomeLink.state == "active",
+            HomeLink.state.in_(LIVE_LINKS),
             JoinRequest.applicant == s.user_id,
             JoinRequest.state == "pending",
         )
     )
     check(not previous, 409, "already_requested")
+    link.state = "requested"
     item = JoinRequest(link_id=lid, applicant=s.user_id, relationship=body.relationship)
     db.add(item)
     await db.flush()
@@ -241,7 +292,7 @@ async def my_requests(db: DB, s: Auth):
     result = []
     for item, link, name in rows:
         state = item.state
-        if state == "pending" and (link.state != "active" or link.expires <= now()):
+        if state == "pending" and (link.state not in LIVE_LINKS or link.expires <= now()):
             state = "closed"
         result.append(
             {
@@ -257,7 +308,7 @@ async def my_requests(db: DB, s: Auth):
 @router.get("/homes/{fid}/manage")
 async def manage(fid: UUID, db: DB, s: Auth):
     await permit(db, fid, s.user_id, "administrator")
-    valid = (HomeLink.family_id == fid, HomeLink.state == "active", HomeLink.expires > now())
+    valid = (HomeLink.family_id == fid, HomeLink.state.in_(LIVE_LINKS), HomeLink.expires > now())
     links = await db.scalars(select(HomeLink).where(*valid).order_by(HomeLink.created_at.desc()))
     pending = await db.execute(
         select(JoinRequest, User)
@@ -278,7 +329,13 @@ async def manage(fid: UUID, db: DB, s: Auth):
     )
     return {
         "links": [
-            {"id": l.id, "reusable": l.reusable, "expires": l.expires, "created": l.created_at}
+            {
+                "id": l.id,
+                "reusable": False,
+                "opened": l.state != "active",
+                "expires": l.expires,
+                "created": l.created_at,
+            }
             for l in links
         ],
         "requests": [
@@ -290,7 +347,7 @@ async def manage(fid: UUID, db: DB, s: Auth):
 
 
 async def close_link(db, link, s):
-    link.state, link.code_hash = "revoked", None
+    link.state = "revoked"
     applicants = await db.scalars(
         select(JoinRequest.applicant).where(
             JoinRequest.link_id == link.id, JoinRequest.state == "pending"
@@ -326,8 +383,7 @@ async def decide(rid: UUID, decision: Literal["approve", "decline"], db: DB, s: 
         check(not await db.get(Member, (fid, uid)), 409, "already_joined")
         db.add(Member(family_id=fid, user_id=uid, role="member", relationship=item.relationship))
         await cancel(db, fid, uid)
-        if not link.reusable:
-            link.state, link.code_hash = "used", None
+    link.state = "used" if decision == "approve" else "declined"
     item.state = "approved" if decision == "approve" else "declined"
     if decision == "approve":
         db.info.setdefault("home_updates", set()).update(await member_ids(db, fid))

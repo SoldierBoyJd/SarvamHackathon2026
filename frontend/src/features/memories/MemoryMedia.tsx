@@ -41,7 +41,10 @@ export function FilePreview({ file, editing = false }: { file: MemoryFile; editi
   </>;
 }
 
-export function MemoryMedia({item, interactive = true}: {item: MemoryItem; interactive?: boolean}) {
+export function MemoryMedia({item, interactive = true}: {
+  item: Pick<MemoryItem,'files'|'title'|'coverImageUrl'|'story'|'voiceTranscriptPreview'|'authorName'>;
+  interactive?: boolean;
+}) {
   const files = item.files ?? [];
   const [page, setPage] = useState(0);
   const index = page < files.length ? page : 0;

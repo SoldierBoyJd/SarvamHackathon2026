@@ -43,34 +43,74 @@ async def test_single_winner_and_notifications(clients):
         assert (await receive())["type"] == "websocket.accept"
         first = await apply(a, link["code"])
         assert json.loads((await receive())["text"])["type"] == "invitations"
-    second = await apply(b, link["token"])
+    for visitor, key in [(b, "token"), (a, "code")]:
+        assert (
+            await visitor.post("sharing/preview", json={"secret": link[key]})
+        ).status_code == 410
     assert (await a.get("families")).json() == []
     assert (await a.get(f"sharing/homes/{fid}/manage")).status_code == 404
     assert (await a.post(f"sharing/requests/{first}/approve")).status_code == 404
-    results = await asyncio.gather(
-        *(owner.post(f"sharing/requests/{rid}/approve") for rid in [first, second])
-    )
-    assert sorted(r.status_code for r in results) == [200, 410]
+    assert (await owner.post(f"sharing/requests/{first}/approve")).is_success
     members = (await owner.get(f"families/{fid}/members")).json()
     assert len(members) == 2
     assert any(m["relationship"] == "Cousin" for m in members)
     assert (await b.post("sharing/preview", json={"secret": link["token"]})).status_code == 410
 
 
-async def test_group_expiry_revocation_and_decline(clients):
-    owner, a, b, c = [await clients() for _ in range(4)]
+async def test_concurrent_open_code_and_link_and_proof(clients):
+    owner, a, b = [await clients() for _ in range(3)]
     fid = await home(owner)
-    link = await issue(owner, fid, True)
-    for guest in [a, b]:
-        rid = await apply(guest, link["code"])
-        assert (await owner.post(f"sharing/requests/{rid}/approve")).is_success
-        assert (await guest.get("sharing/requests")).json()[0]["family_id"] == fid
-    assert (await a.post(f"sharing/homes/{fid}/links", json={})).status_code == 403
+    link = await issue(owner, fid)
+    results = await asyncio.gather(
+        a.post("sharing/preview", json={"secret": link["code"]}),
+        b.post("sharing/preview", json={"secret": link["token"]}),
+    )
+    assert sorted(r.status_code for r in results) == [200, 410]
+    winner, loser = (a, b) if results[0].is_success else (b, a)
+    info = next(r.json() for r in results if r.is_success)
+    body = {"proof": info["proof"], "relationship": "Cousin"}
+    url = f"sharing/links/{link['id']}/request"
+    assert (await loser.post(url, json=body)).status_code == 403
+    for key in ("code", "token"):
+        assert (await winner.post("sharing/preview", json={"secret": link[key]})).status_code == 410
+    applied = await asyncio.gather(winner.post(url, json=body), winner.post(url, json=body))
+    assert sorted(r.status_code for r in applied) == [201, 410]
+
+
+async def test_first_guest_open_claims_both_credentials(clients):
+    owner, guest = await clients(), await clients()
+    fid = await home(owner)
+    link = await issue(owner, fid)
+    body = {"secret": link["token"]}
+    anon = {"Cookie": ""}
+    assert (
+        await guest.post("sharing/open", headers=anon, json={"secret": link["code"]})
+    ).status_code == 422
+    opened = await guest.post("sharing/open", headers=anon, json=body)
+    assert set(opened.json()) == {"receipt"}
+    assert (await guest.post("sharing/open", headers=anon, json=body)).status_code == 410
+    for key in ("code", "token"):
+        assert (await guest.post("sharing/preview", json={"secret": link[key]})).status_code == 410
+    receipt = opened.json()["receipt"]
+    rid = await apply(guest, receipt)
+    assert (await guest.post("sharing/preview", json={"secret": receipt})).status_code == 410
+    assert (await owner.post(f"sharing/requests/{rid}/approve")).is_success
+
+
+async def test_single_use_expiry_revocation_and_decline(clients):
+    owner, a, c = [await clients() for _ in range(3)]
+    fid = await home(owner)
+    assert (
+        await owner.post(f"sharing/homes/{fid}/links", json={"reusable": True})
+    ).status_code == 422
+    link = await issue(owner, fid)
+    assert (await owner.post(f"sharing/links/{link['id']}/revoke")).is_success
+    assert (await c.post("sharing/preview", json={"secret": link["code"]})).status_code == 410
+    link = await issue(owner, fid)
     rid = await apply(c, link["token"])
     assert (await owner.post(f"sharing/requests/{rid}/decline")).is_success
     assert (await c.get("sharing/requests")).json()[0]["state"] == "declined"
-    assert (await owner.post(f"sharing/links/{link['id']}/revoke")).is_success
-    assert (await c.post("sharing/preview", json={"secret": link["code"]})).status_code == 410
+    assert (await a.post("sharing/preview", json={"secret": link["token"]})).status_code == 410
     link = await issue(owner, fid)
     rid = await apply(c, link["token"])
     async with sessions.begin() as db:
@@ -113,7 +153,7 @@ async def test_discovery_and_limits(clients, monkeypatch):
 async def test_replace_link_closes_previous_code_token_and_requests(clients):
     owner, visitor = await clients(), await clients()
     fid = await home(owner)
-    original = await issue(owner, fid, True)
+    original = await issue(owner, fid)
     await apply(visitor, original["code"])
     other = await home(owner)
     payload = {"replace": original["id"]}
@@ -121,7 +161,7 @@ async def test_replace_link_closes_previous_code_token_and_requests(clients):
     result = await owner.post(f"sharing/homes/{fid}/links", json=payload)
     assert result.status_code == 201
     new = result.json()
-    assert new["reusable"] and new["code"] != original["code"]
+    assert not new["reusable"] and new["code"] != original["code"]
     for secret in [original["code"], original["token"]]:
         assert (await visitor.post("sharing/preview", json={"secret": secret})).status_code == 410
     assert (await visitor.get("sharing/requests")).json()[0]["state"] == "closed"

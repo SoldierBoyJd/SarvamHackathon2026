@@ -5,7 +5,7 @@ import { useCompactChat } from './useCompactChat';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Check,
@@ -85,21 +85,38 @@ const DeliveryBadge: React.FC<{
   }
 };
 
+const emptyMessages: ChatMessage[] = [];
 export const ConversationsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { data: conversations = [], isLoading: loadingConversations } = useQuery({
+  const requested = searchParams.get('thread');
+  const { data: conversations = [], isLoading: loadingConversations, isFetching } = useQuery({
     queryKey: ['conversations'],
     queryFn: familyService.getConversations,
+    refetchOnMount: query => requested && !query.state.data?.some(c => c.id === requested) ? 'always' : true,
   });
 
   const home = useFamilyHome();
   const selfId = home?.user.id ?? CURRENT_USER_ID;
   const selfName = home?.user.name || (home ? 'You' : 'Aarav');
-  const selectedId = conversations.find(c => c.id === searchParams.get('thread'))?.id ?? conversations[0]?.id ?? '';
+  // Never let a stale or inaccessible thread address a different recipient.
+  const activeConversation = requested ? conversations.find(c => c.id === requested) : conversations[0];
+  const selectedId = activeConversation?.id ?? '';
   const { attachment, setAttachment, recording, record, picker, choose } = useAttachment(selectedId);
   const mobileShowThread = Boolean(searchParams.get('thread'));
   const inThread = useCompactChat() && mobileShowThread;
   const chat = React.useRef<HTMLDivElement>(null);
+  // Lazy routes can mount after the shell has scrolled its shorter placeholder.
+  React.useLayoutEffect(() => {
+    if (!requested || inThread || !chat.current) return;
+    const frame = requestAnimationFrame(() => {
+      const element = chat.current;
+      if (!element) return;
+      const bar = document.querySelector('.site-header')?.clientHeight ?? 0;
+      const top = element.getBoundingClientRect().top + window.scrollY - bar - 12;
+      window.scrollTo({ top: Math.max(0, top), behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inThread, requested]);
   // Safari and Chrome can shrink only the visual viewport when typing.
   React.useLayoutEffect(() => {
     const viewport = window.visualViewport;
@@ -133,17 +150,22 @@ export const ConversationsPage: React.FC = () => {
     Record<string, ChatMessage[]>
   >({});
 
-  const { simulatedOffline, setNetworkSyncState, setPendingCount } = useAppPreferences();
+  const simulatedOffline = useAppPreferences(s => s.simulatedOffline);
+  const setNetworkSyncState = useAppPreferences(s => s.setNetworkSyncState);
+  const setPendingCount = useAppPreferences(s => s.setPendingCount);
   const startOutgoingCall = useCallStore(s => s.startOutgoingCall);
-  const { pushToast } = useToastStore();
+  const pushToast = useToastStore(s => s.pushToast);
 
-  const { data: fetchedMessages = [] } = useQuery({
+  const queries = useQueryClient();
+  const { data: history, isLoading: openingMessages } = useQuery({
     queryKey: ['messages', selectedId],
     enabled: !!selectedId,
-    queryFn: () => familyService.getMessages(selectedId),
+    queryFn: ({ queryKey }) => familyService.getMessageHistory(
+      selectedId, queries.getQueryData(queryKey), queries.getQueryData(['members']),
+    ),
   });
+  const fetchedMessages = history?.items ?? emptyMessages;
 
-  const activeConversation = conversations.find((c) => c.id === selectedId) ?? conversations[0];
 
   const messages = React.useMemo(() => {
     const extras = localMessagesByThread[selectedId] ?? [];
@@ -173,7 +195,8 @@ export const ConversationsPage: React.FC = () => {
     const track = () => { pinned = list.scrollHeight - list.clientHeight - list.scrollTop < 32; };
     const observer = new ResizeObserver(() => { if (pinned) toLatest(); });
     observer.observe(list);
-    for (const child of list.children) observer.observe(child);
+    const rows = list.querySelector('.message-rows');
+    if (rows) observer.observe(rows);
     list.addEventListener('scroll', track, { passive: true });
     return () => {
       observer.disconnect();
@@ -303,6 +326,193 @@ export const ConversationsPage: React.FC = () => {
       };
     });
   };
+
+  // Keep the conversation tree stable while typing or filtering the sidebar.
+  const rows = React.useMemo(() => messages.map((msg) => {
+    const isSelf = msg.senderId === selfId;
+    const isVoicePlaying = playingVoiceId === msg.id;
+
+    return (
+      <div
+        key={msg.id}
+        className={`message-arrival flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
+      >
+        <div
+          className={`max-w-[85%] rounded-[18px] px-4 py-3.5 sm:max-w-[72%] ${
+            isSelf
+              ? 'border border-[var(--room-accent)]/35 bg-gradient-to-br from-[#aa6130] to-[#83431c] text-[var(--room-text)] shadow-[0_8px_24px_rgba(0,0,0,0.28)]'
+              : 'border border-[var(--room-accent)]/40 bg-[var(--room-paper)] text-[var(--room-ink)] shadow-[0_10px_28px_rgba(0,0,0,0.25)]'
+          }`}
+        >
+          {!isSelf && (
+            <p className="mb-1 text-xs font-semibold text-[var(--accent-terracotta)]">
+              {msg.senderName}
+            </p>
+          )}
+
+          {msg.replyTo && (
+            <div className="mb-2 rounded-[var(--radius-xs)] border-l-2 border-[var(--accent-terracotta)] bg-[var(--bg-surface-warm)] text-[var(--ink-primary)] px-2.5 py-1.5 text-xs">
+              <span className="font-semibold">{msg.replyTo.senderName}: </span>
+              <span className="text-[var(--ink-secondary)]">{msg.replyTo.excerpt}</span>
+            </div>
+          )}
+
+          <p className="text-[15px] leading-relaxed">{msg.text}</p>
+
+          {/* Optional User-Initiated AI Translation for non-English family messages */}
+          {msg.senderId === 'member-aaji' && msg.id === 'msg-a1' && (
+            <div className="mt-2.5">
+              {!translatedIds[msg.id] ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTranslatedIds((prev) => ({ ...prev, [msg.id]: true }))
+                  }
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-plum-soft)] px-3 py-1 text-[11px] font-medium text-[var(--accent-plum)] hover:opacity-85"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  Translate Marathi → English (AI)
+                </button>
+              ) : (
+                <div className="rounded-[var(--radius-sm)] border border-[var(--accent-plum)]/25 bg-[var(--accent-plum-soft)] p-2.5 text-xs">
+                  <p className="font-semibold text-[var(--accent-plum)]">
+                    AI Translation · Marathi → English
+                  </p>
+                  <p className="mt-1 text-[var(--room-ink)]">
+                    “Dear, today I offered the hibiscus flowers from the garden in
+                    prayer. I missed you very much.”
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Attachments */}
+          {msg.attachments?.map((att) => (
+            <div key={att.id} className="mt-2.5">
+              {att.type === 'photo' && att.url && (
+                <figure className="conversation-message-photo overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-hairline)]">
+                  <img
+                    src={att.url}
+                    alt={att.caption || 'Shared family photo'}
+                    loading="lazy"
+                    className="max-h-64 w-full object-cover"
+                  />
+                  {att.caption && (
+                    <figcaption className="bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)]">
+                      {att.caption}
+                    </figcaption>
+                  )}
+                </figure>
+              )}
+
+              {att.type === 'voice' && att.url && <audio controls preload="metadata" src={att.url} className="w-full max-w-full" />}
+              {att.type === 'voice' && att.url && isLiveSession() && <VoiceTranslation url={att.url} />}
+              {att.type === 'voice' && !att.url && (
+                <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--accent-plum)]/20 bg-[var(--accent-plum-soft)] px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    aria-label={isVoicePlaying ? 'Pause voice note' : 'Play voice note'}
+                    onClick={() =>
+                      setPlayingVoiceId(isVoicePlaying ? null : msg.id)
+                    }
+                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--accent-plum)] text-white shadow-xs"
+                  >
+                    {isVoicePlaying ? (
+                      <Pause className="h-4 w-4" />
+                    ) : (
+                      <Play className="ml-0.5 h-4 w-4" />
+                    )}
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex h-5 items-center gap-0.5" aria-hidden="true">
+                      {[35, 65, 90, 50, 80, 100, 60, 45, 85, 70, 40, 95, 55, 75, 45, 60].map(
+                        (h, idx) => (
+                          <span
+                            key={idx}
+                            style={{ height: `${h}%` }}
+                            className={`w-1 rounded-full transition-colors ${
+                              isVoicePlaying && idx < 10
+                                ? 'bg-[var(--accent-plum)]'
+                                : 'bg-[var(--accent-plum)]/40'
+                            }`}
+                          />
+                        ),
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-[11px] font-medium text-[var(--accent-plum)]">
+                      {att.caption} · 0:{String(att.durationSeconds ?? 30).padStart(2, '0')}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+
+          {/* Message Footer: Timestamp, Delivery State, Quick Actions */}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span
+                className={`font-mono-meta text-[11px] ${
+                  isSelf ? 'text-white/80' : 'text-[var(--room-ink)]/75'
+                }`}
+              >
+                {msg.createdAt}
+              </span>
+              {isSelf && (
+                <DeliveryBadge
+                  state={msg.deliveryState}
+                  onRetry={() => void deliver(msg, simulatedOffline || !navigator.onLine)}
+                />
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleToggleReaction(msg.id, '💛')}
+                aria-label="React with heart"
+                className={`cursor-pointer rounded-full px-1.5 py-0.5 text-xs ${
+                  isSelf ? 'hover:bg-white/10' : 'hover:bg-[var(--room-paper)]'
+                }`}
+              >
+                💛
+              </button>
+              <button
+                type="button"
+                onClick={() => setReplyingTo(msg)}
+                aria-label="Reply to message"
+                className={`cursor-pointer rounded-full p-1 ${
+                  isSelf
+                    ? 'text-white/80 hover:bg-white/15 hover:text-white'
+                    : 'text-[var(--room-ink)] hover:bg-[var(--room-paper)] hover:text-[var(--room-ink)]'
+                }`}
+              >
+                <Reply className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {msg.reactions.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {msg.reactions.map((r, i) => (
+                <span
+                  key={`${r.memberId}-${i}`}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
+                    isSelf
+                      ? 'bg-white/12 text-white ring-1 ring-white/15'
+                      : 'bg-[var(--room-text)] text-[var(--room-ink)] ring-1 ring-[var(--room-accent)]/45'
+                  }`}
+                >
+                  {r.emoji}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }), [messages, selfId, selfName, playingVoiceId, translatedIds, selectedId, simulatedOffline]);
 
   return (
     <div className="mx-auto max-w-6xl px-2 pb-4 pt-1 sm:px-6 lg:px-8">
@@ -467,7 +677,8 @@ export const ConversationsPage: React.FC = () => {
 
             {/* Messages Area */}
             <div ref={messageList} className="message-scroll flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-              {messages.length === 0 && (
+              {openingMessages && !messages.length && <ListRowsSkeleton count={3} />}
+              {!openingMessages && messages.length === 0 && (
                 <div className="flex h-full min-h-[200px] items-center justify-center">
                   <EmptyState
                     icon={<Lock className="h-5 w-5" />}
@@ -476,191 +687,7 @@ export const ConversationsPage: React.FC = () => {
                   />
                 </div>
               )}
-              {messages.map((msg) => {
-                const isSelf = msg.senderId === selfId;
-                const isVoicePlaying = playingVoiceId === msg.id;
-
-                return (
-                  <div
-                    key={msg.id}
-                    className={`message-arrival flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
-                  >
-                    <div
-                      className={`max-w-[85%] rounded-[18px] px-4 py-3.5 sm:max-w-[72%] ${
-                        isSelf
-                          ? 'border border-[var(--room-accent)]/35 bg-gradient-to-br from-[#aa6130] to-[#83431c] text-[var(--room-text)] shadow-[0_8px_24px_rgba(0,0,0,0.28)]'
-                          : 'border border-[var(--room-accent)]/40 bg-[var(--room-paper)] text-[var(--room-ink)] shadow-[0_10px_28px_rgba(0,0,0,0.25)]'
-                      }`}
-                    >
-                      {!isSelf && (
-                        <p className="mb-1 text-xs font-semibold text-[var(--accent-terracotta)]">
-                          {msg.senderName}
-                        </p>
-                      )}
-
-                      {msg.replyTo && (
-                        <div className="mb-2 rounded-[var(--radius-xs)] border-l-2 border-[var(--accent-terracotta)] bg-[var(--bg-surface-warm)] text-[var(--ink-primary)] px-2.5 py-1.5 text-xs">
-                          <span className="font-semibold">{msg.replyTo.senderName}: </span>
-                          <span className="text-[var(--ink-secondary)]">{msg.replyTo.excerpt}</span>
-                        </div>
-                      )}
-
-                      <p className="text-[15px] leading-relaxed">{msg.text}</p>
-
-                      {/* Optional User-Initiated AI Translation for non-English family messages */}
-                      {msg.senderId === 'member-aaji' && msg.id === 'msg-a1' && (
-                        <div className="mt-2.5">
-                          {!translatedIds[msg.id] ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setTranslatedIds((prev) => ({ ...prev, [msg.id]: true }))
-                              }
-                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-plum-soft)] px-3 py-1 text-[11px] font-medium text-[var(--accent-plum)] hover:opacity-85"
-                            >
-                              <Sparkles className="h-3 w-3" />
-                              Translate Marathi → English (AI)
-                            </button>
-                          ) : (
-                            <div className="rounded-[var(--radius-sm)] border border-[var(--accent-plum)]/25 bg-[var(--accent-plum-soft)] p-2.5 text-xs">
-                              <p className="font-semibold text-[var(--accent-plum)]">
-                                AI Translation · Marathi → English
-                              </p>
-                              <p className="mt-1 text-[var(--room-ink)]">
-                                “Dear, today I offered the hibiscus flowers from the garden in
-                                prayer. I missed you very much.”
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Attachments */}
-                      {msg.attachments?.map((att) => (
-                        <div key={att.id} className="mt-2.5">
-                          {att.type === 'photo' && att.url && (
-                            <figure className="conversation-message-photo overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-hairline)]">
-                              <img
-                                src={att.url}
-                                alt={att.caption || 'Shared family photo'}
-                                loading="lazy"
-                                className="max-h-64 w-full object-cover"
-                              />
-                              {att.caption && (
-                                <figcaption className="bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--ink-secondary)]">
-                                  {att.caption}
-                                </figcaption>
-                              )}
-                            </figure>
-                          )}
-
-                          {att.type === 'voice' && att.url && <audio controls preload="metadata" src={att.url} className="w-full max-w-full" />}
-                          {att.type === 'voice' && att.url && isLiveSession() && <VoiceTranslation url={att.url} />}
-                          {att.type === 'voice' && !att.url && (
-                            <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-[var(--accent-plum)]/20 bg-[var(--accent-plum-soft)] px-3.5 py-2.5">
-                              <button
-                                type="button"
-                                aria-label={isVoicePlaying ? 'Pause voice note' : 'Play voice note'}
-                                onClick={() =>
-                                  setPlayingVoiceId(isVoicePlaying ? null : msg.id)
-                                }
-                                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--accent-plum)] text-white shadow-xs"
-                              >
-                                {isVoicePlaying ? (
-                                  <Pause className="h-4 w-4" />
-                                ) : (
-                                  <Play className="ml-0.5 h-4 w-4" />
-                                )}
-                              </button>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex h-5 items-center gap-0.5" aria-hidden="true">
-                                  {[35, 65, 90, 50, 80, 100, 60, 45, 85, 70, 40, 95, 55, 75, 45, 60].map(
-                                    (h, idx) => (
-                                      <span
-                                        key={idx}
-                                        style={{ height: `${h}%` }}
-                                        className={`w-1 rounded-full transition-colors ${
-                                          isVoicePlaying && idx < 10
-                                            ? 'bg-[var(--accent-plum)]'
-                                            : 'bg-[var(--accent-plum)]/40'
-                                        }`}
-                                      />
-                                    ),
-                                  )}
-                                </div>
-                                <p className="mt-1 truncate text-[11px] font-medium text-[var(--accent-plum)]">
-                                  {att.caption} · 0:{String(att.durationSeconds ?? 30).padStart(2, '0')}
-                                </p>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-
-                      {/* Message Footer: Timestamp, Delivery State, Quick Actions */}
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-mono-meta text-[11px] ${
-                              isSelf ? 'text-white/80' : 'text-[var(--room-ink)]/75'
-                            }`}
-                          >
-                            {msg.createdAt}
-                          </span>
-                          {isSelf && (
-                            <DeliveryBadge
-                              state={msg.deliveryState}
-                              onRetry={() => void deliver(msg, simulatedOffline || !navigator.onLine)}
-                            />
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleReaction(msg.id, '💛')}
-                            aria-label="React with heart"
-                            className={`cursor-pointer rounded-full px-1.5 py-0.5 text-xs ${
-                              isSelf ? 'hover:bg-white/10' : 'hover:bg-[var(--room-paper)]'
-                            }`}
-                          >
-                            💛
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReplyingTo(msg)}
-                            aria-label="Reply to message"
-                            className={`cursor-pointer rounded-full p-1 ${
-                              isSelf
-                                ? 'text-white/80 hover:bg-white/15 hover:text-white'
-                                : 'text-[var(--room-ink)] hover:bg-[var(--room-paper)] hover:text-[var(--room-ink)]'
-                            }`}
-                          >
-                            <Reply className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {msg.reactions.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {msg.reactions.map((r, i) => (
-                            <span
-                              key={`${r.memberId}-${i}`}
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ${
-                                isSelf
-                                  ? 'bg-white/12 text-white ring-1 ring-white/15'
-                                  : 'bg-[var(--room-text)] text-[var(--room-ink)] ring-1 ring-[var(--room-accent)]/45'
-                              }`}
-                            >
-                              {r.emoji}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+              {!!messages.length && <div className="message-rows space-y-4">{rows}</div>}
             </div>
 
             {/* Reply Banner */}
@@ -739,7 +766,8 @@ export const ConversationsPage: React.FC = () => {
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <Sparkles className="h-8 w-8 text-[var(--accent-terracotta)]" />
-            <p className="mt-2 font-display text-xl">Choose a family conversation</p>
+            <p className="mt-2 font-display text-xl" role="status">{isFetching ? 'Opening chats…'
+              : requested ? 'This chat is unavailable in this family.' : 'Choose a family conversation'}</p>
             {inThread && <button type="button" className="glass-link mt-4" onClick={() => setSearchParams({})}>Back to chats</button>}
           </div>
         )}

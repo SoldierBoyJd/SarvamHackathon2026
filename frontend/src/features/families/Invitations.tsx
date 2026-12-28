@@ -9,7 +9,7 @@ import './invitations.css';
 function problem(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 429) return 'Too many attempts. Please wait 15 minutes before trying again.';
-    if (error.status === 410) return 'This invitation has expired or closed. Ask for a new one.';
+    if (error.status === 410) return 'This invitation was already opened, revoked or expired. Ask for a new one.';
     if (error.message === 'already_joined') return 'Already a member of this home.';
     if (error.message === 'already_requested') return 'Your request is already waiting for approval.';
     if (error.message === 'invalid_username') return 'Enter an exact username or a verified email address.';
@@ -56,7 +56,7 @@ function SharePass({ pass, name }: { pass: Pass; name: string }) {
   const [showQR, reveal] = useState(false);
   const url = location.origin + '/join#' + pass.token;
   const message = 'Join ' + name + ' on Apnaa. Use code ' + pass.code +
-    ' or open this private invitation. A family administrator will review your request.';
+    ' or open this private invitation once. The first open uses both. A family administrator will review your request.';
   async function copy(value: string) {
     try { await navigator.clipboard.writeText(value); say('Copied to clipboard.'); }
     catch { say('Select and copy the code or link below.'); }
@@ -78,13 +78,13 @@ function SharePass({ pass, name }: { pass: Pass; name: string }) {
     ctx.font = '44px Georgia'; ctx.fillText(name, 400, 180, 710);
     ctx.drawImage(source, 100, 215);
     ctx.font = 'bold 68px monospace'; ctx.fillText(pass.code, 400, 894);
-    ctx.font = '26px sans-serif'; ctx.fillText('Expires ' + new Date(pass.expires).toLocaleString(), 400, 960);
+    ctx.font = '26px sans-serif'; ctx.fillText('One use · Expires ' + new Date(pass.expires).toLocaleString(), 400, 960);
     const anchor = document.createElement('a');
     anchor.href = canvas.toDataURL(); anchor.download = 'Apnaa-invitation.png'; anchor.click();
   }
   return <div className="invite-ui">
     <div className="pass-paper">
-      <small>{pass.reusable ? 'Family gathering' : 'One person'} · {name}</small>
+      <small>Single use · {name}</small>
       <button className="pass-number" onClick={() => copy(pass.code)} aria-label="Copy invitation code">
         {pass.code.slice(0, 3)} {pass.code.slice(3)} <Copy size={17} />
       </button>
@@ -103,14 +103,13 @@ function SharePass({ pass, name }: { pass: Pass; name: string }) {
     </div>
     {notice && <p role="status">{notice}</p>}
     <input aria-label="Invitation link" value={url} readOnly onFocus={e => e.target.select()} />
-    <p>Save or share now. The private link and code are shown only once. You can revoke them under Invitations.</p>
+    <p>Share with one person. Opening the link, entering the code or scanning the QR uses all three. You can revoke it under Invitations.</p>
   </div>;
 }
 
 export function InviteSomeone({ family }: { family: Profile }) {
   const [direct, setDirect] = useState(false);
   const [pass, setPass] = useState<Pass>();
-  const [reusable, setReusable] = useState(false);
   const [address, setAddress] = useState('');
   const { run, busy, say, notice } = useAction();
   const queries = useQueryClient();
@@ -139,11 +138,9 @@ export function InviteSomeone({ family }: { family: Profile }) {
           say('Any pending invitation to this address was revoked.'); setAddress('');
         })}>Revoke by email</button>}
     </form> : <>
-      <p>Choose how many people can join {family.name}. Each person needs approval from an owner or administrator.</p>
-      <label className="invite-choice"><input type="radio" checked={!reusable} onChange={() => setReusable(false)} /> One person</label>
-      <label className="invite-choice"><input type="radio" checked={reusable} onChange={() => setReusable(true)} /> Family gathering · multiple people</label>
+      <p>Invite one person to {family.name}. The code, link and QR expire together on first open or after 24 hours. An owner or administrator still approves the request.</p>
       <button className="invite-main" disabled={busy} onClick={() => run(async () => {
-        setPass(await api.issue(family.id, reusable));
+        setPass(await api.issue(family.id));
         void queries.invalidateQueries({ queryKey: ['manage'] });
       })}><Mail /> {busy ? 'Preparing…' : 'Create 24-hour invitation'}</button>
     </>}
@@ -164,14 +161,18 @@ export function JoinPanel({ user, openFamily, token, onDone }: JoinProps) {
   async function find(secret: string) {
     if (!secret) { say('Enter six digits or choose a valid Apnaa QR image.'); return; }
     setPreview(await api.preview(secret));
+    setCode('');
   }
+  const opening = useRef<{ key: string; promise: Promise<Preview> } | null>(null);
   useEffect(() => {
     if (!token) return;
     let ignore = false;
-    api.preview(token).then(p => { if (!ignore) setPreview(p); })
+    const key = user.id + ':' + token;
+    if (opening.current?.key !== key) opening.current = { key, promise: api.preview(token) };
+    opening.current.promise.then(p => { if (!ignore) setPreview(p); })
       .catch(e => { if (!ignore) say(problem(e)); });
     return () => { ignore = true; };
-  }, [token, say]);
+  }, [token, say, user.id]);
   function refresh() {
     void inbox.refetch(); void requests.refetch();
   }
@@ -188,6 +189,7 @@ export function JoinPanel({ user, openFamily, token, onDone }: JoinProps) {
       });
     }}>
       <div className="pass-paper"><House /><h3>{preview.family_name}</h3><p>Invited by {preview.inviter}</p></div>
+      <p>This invitation is now closed to others. Finish your request here before leaving this page.</p>
       <label>Your relationship<input required maxLength={80} placeholder="Cousin" value={relation} onChange={e => setRelation(e.target.value)} /></label>
       <button className="invite-main" disabled={busy || !relation.trim()}>Request to join</button>
       <button type="button" onClick={() => { setPreview(undefined); say(''); }}>Use another code</button>
@@ -195,6 +197,7 @@ export function JoinPanel({ user, openFamily, token, onDone }: JoinProps) {
       e.preventDefault();
       void run(() => find(parseInvite(code, location.origin)));
     }}>
+      <p>Opening a code, QR or link uses the invitation immediately.</p>
       <label>Invitation code<input className="invite-code" inputMode="numeric" autoComplete="one-time-code"
         onPaste={e => {
           const secret = parseInvite(e.clipboardData.getData('text'), location.origin);
@@ -287,16 +290,16 @@ export function InvitationManager({ family, requests }: { family: Profile; reque
       {replacement && <InvitationModal title="Your new invitation" close={() => show(undefined)}>
         <SharePass pass={replacement} name={family.name} />
       </InvitationModal>}
-      <strong>Active codes and username invitations</strong>
+      <strong>Single-use passes and username invitations</strong>
       <p>For privacy, email invitations are hidden. To revoke one, enter the same address under Direct invite.</p>
       {!data.links.length && !data.direct.length && <p>No active invitations.</p>}
       {[...data.links, ...data.direct].map(item => <div key={item.id} className="invite-item">
-        <strong>{'reusable' in item ? item.reusable ? 'Family gathering' : 'One person' : 'Direct invitation'}</strong>
+        <strong>{'reusable' in item ? 'opened' in item && item.opened ? 'Opened · no more uses' : 'Single use' : 'Direct invitation'}</strong>
         <p>Expires {new Date(item.expires).toLocaleString()}</p>
         {'reusable' in item && <button disabled={busy} onClick={() => {
           if (!window.confirm('Replace this code and link? Pending requests for this invitation will close.')) return;
           void run(async () => {
-            show(await api.issue(familyId, item.reusable === true, item.id)); await refetch();
+            show(await api.issue(familyId, item.id)); await refetch();
           });
         }}>Replace code &amp; link</button>}
         <button disabled={busy} onClick={() => run(async () => {

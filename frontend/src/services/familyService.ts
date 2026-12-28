@@ -1,8 +1,10 @@
+import { EncryptedQueue } from './encryptedQueue';
 import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { familyDb } from '@/offline/database/familyDb';
 import { cacheMemoryMedia, memoryKind, readFiles } from './memoryMedia';
-import { EncryptedQueue, type EntryView, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
+import { type EntryView, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
+  CURRENT_USER_ID,
   MOCK_ACTIVITIES,
   MOCK_CONVERSATIONS,
   MOCK_DEVICES,
@@ -23,6 +25,12 @@ import type {
   TimeCapsulePreview,
   TogetherEvent,
 } from '@/types/domain';
+
+export interface MessageHistory {
+  thread: string;
+  cursor: number;
+  items: ChatMessage[];
+}
 
 const COLORS = ['#a25a2b', '#4d7a64', '#5b6891', '#8a5a78', '#b07b3b'];
 
@@ -108,7 +116,15 @@ export const familyService = {
   },
 
   async getConversations(): Promise<Conversation[]> {
-    if (!isLiveSession()) return MOCK_CONVERSATIONS;
+    if (!isLiveSession()) {
+      const remaining = MOCK_MEMBERS.filter(member => member.id !== CURRENT_USER_ID &&
+        !MOCK_CONVERSATIONS.some(c => c.kind === 'direct' && c.participantIds.includes(member.id)));
+      return [...MOCK_CONVERSATIONS, ...remaining.map((member): Conversation => ({
+        id: 'conv-' + member.id.slice(7), kind: 'direct', title: member.preferredName,
+        participantIds: [CURRENT_USER_ID, member.id], encrypted: true, unreadCount: 0,
+        lastMessageAt: '', lastMessagePreview: 'Start a conversation', lastMessageState: 'delivered',
+      }))];
+    }
     const ctx = await ensureLiveContext();
     const [chats, members] = await Promise.all([apnaaApi.conversations(ctx.familyId), apnaaApi.members(ctx.familyId)]);
     const names = new Map(members.map(m => [m.id, m.name]));
@@ -127,6 +143,11 @@ export const familyService = {
   },
 
   async getMessages(conversationId: string): Promise<ChatMessage[]> {
+    return (await familyService.getMessageHistory(conversationId)).items;
+  },
+
+  async getMessageHistory(conversationId: string, previous?: MessageHistory,
+    knownMembers?: Pick<FamilyMember, 'id' | 'name'>[]): Promise<MessageHistory> {
     if (!isLiveSession()) {
       const localMessages = await familyDb.messages
         .where('conversationId')
@@ -136,14 +157,17 @@ export const familyService = {
       const byId = new Map<string, ChatMessage>();
       for (const m of base) byId.set(m.id, m);
       for (const m of localMessages) byId.set(m.id, m);
-      return Array.from(byId.values());
+      return { thread: conversationId, cursor: 0, items: Array.from(byId.values()) };
     }
     const ctx = await ensureLiveContext();
     await syncFamilyKeys().catch(() => false);
-    const [page, members] = await Promise.all([
-      apnaaApi.getMessages(conversationId, 0, 50),
-      apnaaApi.members(ctx.familyId).catch(() => []),
-    ]);
+    // Only reuse a complete, unlocked history for this exact conversation.
+    const prior = previous?.thread === conversationId && previous.cursor > 0 ? previous : undefined;
+    const page = await apnaaApi.getMessages(conversationId, prior?.cursor ?? 0, 50);
+    if (!page.items.length) {
+      return { thread: conversationId, cursor: page.cursor, items: prior?.items ?? [] };
+    }
+    const members = knownMembers ?? await apnaaApi.members(ctx.familyId).catch(() => []);
     const names = new Map(members.map(m => [m.id, m.name]));
     let batch = page;
     while (batch.items.length === 50) {
@@ -187,12 +211,19 @@ export const familyService = {
         };
       }),
     );
-    const decoded = await decode(page.items);
+    let decoded = await decode(page.items);
     if (needsResync) {
       const learned = await syncFamilyKeys(true).catch(() => false);
-      if (learned) return decode(page.items);
+      if (learned) {
+        needsResync = false;
+        decoded = await decode(page.items);
+      }
     }
-    return decoded;
+    return {
+      thread: conversationId,
+      cursor: needsResync ? 0 : batch.cursor,
+      items: prior ? prior.items.concat(decoded) : decoded,
+    };
   },
 
   async sendLiveMessage(message: ChatMessage, offline = false): Promise<ChatMessage> {
@@ -351,22 +382,28 @@ export const familyService = {
         }
         let locationOrMode = 'Family Home';
         let dateLabel = e.day;
+        let startsAt: string | undefined, minutes: number | undefined;
         let title = 'Family Gathering';
         let notes = plain === e.ciphertext ? 'Unavailable on this device' : plain;
         try {
-          const parsed = JSON.parse(plain) as { title?: string; note?: string; notes?: string; locationOrMode?: string; dateLabel?: string };
+          const parsed = JSON.parse(plain) as { title?: string; note?: string; notes?: string; locationOrMode?: string; startsAt?: string; minutes?: number; dateLabel?: string };
           if (typeof parsed.locationOrMode === 'string') locationOrMode = parsed.locationOrMode;
           if (typeof parsed.dateLabel === 'string') dateLabel = parsed.dateLabel;
-          if (parsed.title) title = parsed.title;
-          if (parsed.notes || parsed.note) notes = parsed.notes || parsed.note || plain;
+          if (typeof parsed.startsAt === 'string' && Number.isFinite(Date.parse(parsed.startsAt))) {
+            startsAt = parsed.startsAt;
+            dateLabel = new Date(startsAt).toLocaleString();
+            if (typeof parsed.minutes === 'number' && [15,30,45,60,90,120,180].includes(parsed.minutes)) minutes = parsed.minutes;
+          }
+          if (typeof parsed.title === 'string') title = parsed.title;
+          notes = parsed.notes || parsed.note || '';
         } catch { /* fallback */ }
         return {
           id: e.id,
           title,
           kind: (e.kind as TogetherEvent['kind']) || 'gathering',
           dateIso: e.day,
-          dateLabel,
-          daysAway: daysUntil(e.day),
+          dateLabel, startsAt, minutes,
+          daysAway: daysUntil(startsAt ? new Date(startsAt).toLocaleDateString('sv-SE') : e.day),
           locationOrMode,
           notes,
           rsvpMemberIds: [...attendance],

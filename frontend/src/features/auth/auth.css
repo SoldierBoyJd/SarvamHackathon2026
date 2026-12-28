@@ -67,13 +67,50 @@
   letter-spacing: -.045em;
   text-shadow:0 2px 8px #15070455;
 }
-.auth-brand svg { width:.85em; color:#ffdfa9; }
+.auth-brand img { width:1.12em; height:1.12em; border-radius:25%; }
 .auth-quote {
   font: 400 clamp(4rem,min(7vw,11vh),9rem)/.95 var(--font-display);
   letter-spacing:-.035em;
   animation: auth-rise .72s var(--ease-calm) both;
 }
 .auth-quote em { color:#ffd39e; }
+.auth-scene[data-preview] { padding-bottom:clamp(28px,6vh,72px); }
+.auth-tour {
+  display:flex;
+  gap:6px;
+  align-items:center;
+  margin-top:clamp(18px,4vh,42px);
+  padding:16px 16px 16px 20px;
+  border-radius:20px;
+  border:1px solid #ffdfae54;
+  background:#2a150ecd;
+  backdrop-filter:blur(12px);
+  max-width:530px;
+}
+.auth-tour div { flex:1; }
+.auth-tour small {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  font-size:.78rem;
+  color:#ffd39e;
+  font-weight:600;
+}
+.auth-tour small span { color:#ffecd1be; font-weight:400; }
+.auth-tour p { margin-top:5px; font-size:.94rem; text-wrap:pretty; }
+.auth-tour button {
+  display:grid;
+  place-items:center;
+  min-width:44px;
+  height:44px;
+  border-radius:50%;
+  background:#fff1da14;
+  border:1px solid #ffefcd47;
+}
+.auth-tour button:hover { background:#fff1da38; }
+@media (min-width:801px) and (max-height:530px) {
+  .auth-scene[data-preview] .auth-quote { font-size:8vh; }
+}
 .auth-panel {
   position:relative;
   display:flex;
@@ -209,6 +246,15 @@
   .auth-tools button:hover { background:#412411; }
   .auth-demo { padding-inline:12px; font-size:.8rem; }
   .auth-quote, .auth-ornament { display:none; }
+  .auth-scene[data-preview] {
+    height:auto;
+    min-height:clamp(228px,31svh,320px);
+    padding-bottom:36px;
+  }
+  .auth-tour { padding:10px 9px 10px 14px; margin:18px auto 0; gap:3px; }
+  .auth-tour small { font-size:.72rem; gap:5px; }
+  .auth-tour p { font-size:.82rem; line-height:1.4; }
+  .auth-tour small span { white-space:nowrap; }
   .auth-panel {
     position:static;
     border-radius:26px 26px 0 0;

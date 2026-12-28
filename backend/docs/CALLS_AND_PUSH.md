@@ -1,4 +1,4 @@
-# Calls and message notifications
+# Calls, message notifications and family reminders
 
 ## Deployment
 
@@ -6,6 +6,19 @@
 2. Use a single backend worker for the in-memory signaling and notification registries. Forward WebSocket upgrades and cookies on /api/v1. Configure working TURN credentials for clients on restrictive networks. Ensure the service is awake for latency-sensitive calls. Cold starts outside the process still add time.
 3. Keep an existing VAPID pair if the site already has one. Otherwise run `python -m scripts.push_keys` once from backend. The script creates the ignored file `.env.push.local` and refuses to overwrite it. Copy VAPID_PRIVATE_KEY and VAPID_PUBLIC_KEY from there into the backend secret manager or local .env. Set VAPID_SUBJECT to a monitored mailto address or an HTTPS contact page. The generated file is not loaded automatically. Never set a private key in Vite. Keep the key pair stable between deployments.
 4. Deploy the backend before the matching frontend. Serve /sw.js as JavaScript from the HTTPS app origin. Refresh existing clients. A signed-in user chooses Settings → Message notifications → Turn on and grants browser permission. For iOS, open the installed Home Screen web app. A fresh sign-in creates a new device binding and requires opting in again.
+
+## Optional family reminders
+
+1. Apply revision `ef30d7b2c901` with `alembic upgrade head` from `backend`. Keep the existing Web Push keys and configure the allowed frontend origin in Render.
+2. Generate an independent secret locally with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Save the same value as `REMINDER_SECRET` in Render and in the Cloudflare Worker secret settings. Never add it to a Vite variable, source control or the public assets. Set `REMINDER_ORIGIN` on the Worker if the frontend origin differs from `https://apnaa.doshic21.workers.dev`.
+3. Deploy the updated API and Worker. The prebuilt bundle uses the same `worker.ts` as local development. In Cloudflare add a [Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/) for `0 13 * * *` (13:00 UTC, 6:30 pm India time). Verify the trigger and secret bindings after deployment. No external scheduling service is needed.
+4. In Settings turn on message notifications for the device. Under **A little time for family**, choose every Sunday, Wednesday and Sunday, or every day. Reminders start off, including after resubscribing. Select Off to keep message alerts alone.
+
+The Worker sends a single authenticated POST each day. One SQL update claims eligible subscriptions, excluding revoked devices and expired sessions, before sending. A repeated trigger cannot claim the same device twice that day. Delivery is best effort. Failed attempts are skipped for the rest of the day. The payload holds a card number only. The service worker picks a local prompt and opens the appropriate room. Family content and Sarvam are never used to generate these prompts.
+
+## Calendar handoff
+
+In Together or on a dated tradition or birthday in Our Roots, expand **Add to calendar**. Google Calendar opens an event editor when explicitly selected. Apple Calendar downloads a local iCalendar file for import. Review the title, time, place and repeats before saving to a personal calendar. Notes, attendees and recordings are excluded. Imports are independent copies. Subsequent edits in Apnaa do not propagate. New gatherings preserve their start instant and duration. Older entries without an exact instant export as all-day events.
 
 ## Behavior
 
