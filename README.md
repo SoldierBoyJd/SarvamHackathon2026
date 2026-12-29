@@ -1,3 +1,4 @@
+
 # Apnaa 🏡
 
 **A digital home for families across generations and languages.**  
@@ -9,6 +10,20 @@ Apnaa brings family photos, voice stories, conversations and plans into one spac
 
 > [!IMPORTANT]
 > **Use sample data only.** The prototype includes demo screens, and the demo encryption adapter returns plaintext. Client encryption, live provider integration and call security still need verification before families use the app for private content.
+
+## Judge demo
+
+Open [`/demo`](https://apnaa.doshic21.workers.dev/demo) or choose **Explore demo** on the sign-in screen. Choose Aarav, Aaji or Diya. Each is a browser-local demo account with no email or password. Production authentication is separate.
+
+1. As Aarav, open Activities and ask a question. Send a message to Aaji in Chats.
+2. Open Menu and choose **Switch demo profile**. As Aaji, reply to Aarav and add a recipe in Our Roots.
+3. Switch to Diya to see the family answers, RSVP in Together or try a simulated call with sample translation.
+
+All three accounts share one sample household per browser profile. Use fictional content. Demo edits and uploads remain on the device after exit. **Reset demo family** clears this sample household. Calls, presence and AI outputs are simulated. Real invitations, push delivery and cross-device communication require signed-in accounts.
+
+For live accounts, configure `FAMILY_CONTENT_KEYS` on the backend before the frontend rollout.
+
+See the [Apnaa backend setup and verification guide](backend/README.md).
 
 ## Explore Apnaa
 
