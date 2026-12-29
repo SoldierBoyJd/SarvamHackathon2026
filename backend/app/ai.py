@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from .auth import Auth, authenticate, cookie
 from .core import DB, Input, cfg, check, sessions
 from .devices import bound
-from .models import Usage
+from .models import DemoCallUsage, Usage
 from .rate import check_rate
 
 router = APIRouter(prefix="/ai")
@@ -198,6 +198,10 @@ async def summarize_text(text, language):
         )
 
 
+def demo_spend():
+    return select(func.coalesce(func.sum(DemoCallUsage.reserved), 0)).scalar_subquery()
+
+
 async def reserve(db, s, operation_id, consent_id, kind, units, amount):
     check(amount and cfg.sarvam_key.get_secret_value(), 503, "ai_disabled")
     check(amount <= cfg.operation_milli, 429, "operation_limit")
@@ -207,7 +211,7 @@ async def reserve(db, s, operation_id, consent_id, kind, units, amount):
     total, user, previous = (
         await db.execute(
             select(
-                func.sum(charge),
+                func.coalesce(func.sum(charge), 0) + demo_spend(),
                 func.sum(charge).filter(Usage.user_id == s.user_id),
                 func.count().filter(
                     ((Usage.user_id == s.user_id) & (Usage.operation_id == operation_id))

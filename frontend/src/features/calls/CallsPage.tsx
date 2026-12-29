@@ -69,7 +69,7 @@ export const CallsPage: React.FC = () => {
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Voice & video" title={<><em>Family</em> Calls</>}
-        description={home ? "Call someone directly or gather up to six people for a family conversation." : "Try a simulated call. No one is contacted and your camera and microphone stay off."}>
+        description={home ? "Call someone directly or gather up to six people for a family conversation." : "Talk to an AI relative with your microphone or enjoy a guided conversation. Your camera preview stays on this device."}>
         <div className="family-actions flex flex-wrap gap-2">
           <Button icon={<Phone size={16}/>} onClick={() => {
             directList.current?.focus({preventScroll:true});

@@ -17,7 +17,15 @@ async def test_reservations(group, monkeypatch):
     await register(a)
     await register(b)
     async with sessions() as db:
-        used = await db.scalar(select(func.sum(func.coalesce(Usage.actual, Usage.reserved)))) or 0
+        used = (
+            await db.scalar(
+                select(
+                    func.coalesce(func.sum(func.coalesce(Usage.actual, Usage.reserved)), 0)
+                    + ai.demo_spend()
+                )
+            )
+            or 0
+        )
     monkeypatch.setattr(cfg, "sarvam_key", SecretStr("test"))
     monkeypatch.setattr(cfg, "max_milli_per_clip", 10)
     monkeypatch.setattr(cfg, "budget_milli", used + 10)

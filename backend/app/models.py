@@ -216,6 +216,16 @@ class Answer(Record):
     ciphertext: Mapped[str]
 
 
+class DemoCallUsage(Record):
+    __tablename__ = "demo_call_usage"
+    day: Mapped[date]
+    visitor: Mapped[str]
+    turns: Mapped[int] = col(default=0)
+    dubbed: Mapped[bool] = col(default=False)
+    reserved: Mapped[int] = col(default=0)
+    __table_args__ = (Index("ix_demo_day_visitor", "day", "visitor"),)
+
+
 class Usage(Record):
     __tablename__ = "ai_requests"
     user_id: Mapped[UUID] = col(FK("users.id"), index=True)

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { demoSelf } from '@/demo/accounts';
 import { useToastStore } from '@/components/feedback/Toast';
 import { ApiError, directChat, apnaaApi as api, ensureLiveContext, isLiveSession, type CallInfo } from '@/services/apnaaApi';
 import { CallTransport, type MediaFlags, type Remote } from './CallTransport';
@@ -12,6 +13,7 @@ type Session = {
   people: CallInfo['people'];
   startedAt?: number;
   demo?: boolean;
+  demoPeers?: string[];
 };
 interface CallState extends MediaFlags {
   session: Session | null;
@@ -115,6 +117,7 @@ function watchTrack(attempt: Attempt, track: MediaStreamTrack) {
   track.onended = () => {
     if (attempt !== current || !read().local?.getTracks().includes(track)) return;
     if (track.kind === 'video') {
+      if (read().session?.demo) update({ notice: 'Camera disconnected. Tap Camera on to retry.' });
       const restore = read().sharing && attempt.restoreCamera;
       void replace(attempt, 'video', null, false).then(() => {
         if (restore && current === attempt) read().switchDevice('video');
@@ -168,7 +171,10 @@ async function replace(attempt: Attempt, kind: 'audio' | 'video', next: MediaStr
 async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: string) {
   const attempt = current;
   const state = read();
-  if (!attempt || !state.local || state.switching) return;
+  if (!attempt || state.switching) return;
+  if (state.session?.demo) {
+    if (kind !== 'video' || state.session.mode !== 'video' || state.session.status !== 'active') return;
+  } else if (!state.local) return;
   update({ switching: true, notice: '' });
   try {
     if (kind === 'screen') {
@@ -188,10 +194,11 @@ async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: strin
       await replace(attempt, 'video', null, false);
       return;
     }
-    const old = state.local.getVideoTracks()[0];
+    const old = state.local?.getVideoTracks()[0];
     const facing = old?.getSettings().facingMode === 'user' ? 'environment' : 'user';
     const exact = deviceId ? { deviceId: { exact: deviceId } } : {};
     const constraints = kind === 'video' ? {
+      audio: false,
       video: {
         ...camera, ...exact,
         ...(old && !deviceId ? { facingMode: { ideal: facing } } : {})
@@ -210,7 +217,7 @@ async function changeSource(kind: 'audio' | 'video' | 'screen', deviceId?: strin
     await replace(attempt, kind, source.getTracks()[0], false);
   } catch (error) {
     if (attempt === current && !(kind === 'screen' && error instanceof DOMException && error.name === 'NotAllowedError')) {
-      update({ notice: explain(error) });
+      update({ notice: state.session?.demo ? 'Camera unavailable. Check camera permissions and try again.' : explain(error) });
     }
   } finally { if (attempt === current) update({ switching: false }); }
 }
@@ -336,9 +343,9 @@ async function dial(mode: Mode, title: string, ids: string[], conversation?: str
   update({ ...initial, session: { id: '', title, mode, status: demo ? 'outgoing' : 'preparing', people: [], demo } });
   if (demo) {
     attempt.deadline = window.setTimeout(() => {
-      if (current === attempt) session({ status: 'active', startedAt: Date.now() });
-    }, 1800);
-    update({ video: mode === 'video' });
+      if (current === attempt) session({ status: 'active', startedAt: Date.now(),
+        demoPeers: [...new Set(ids)].filter(id => id !== demoSelf.id) });
+    }, 1100);
     return;
   }
   try {
@@ -422,7 +429,6 @@ export const useCallStore = create<CallState>(() => ({
   },
   toggleCamera: () => {
     if (!current || read().switching) return;
-    if (read().session?.demo) { update({ video: !read().video }); return; }
     if (read().sharing) void changeSource('screen');
     else void changeSource('video');
   },

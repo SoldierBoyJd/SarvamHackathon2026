@@ -17,9 +17,15 @@ Open [`/demo`](https://apnaa.doshic21.workers.dev/demo) or choose **Explore demo
 
 1. As Aarav, open Activities and ask a question. Send a message to Aaji in Chats.
 2. Open Menu and choose **Switch demo profile**. As Aaji, reply to Aarav and add a recipe in Our Roots.
-3. Switch to Diya to see the family answers, RSVP in Together or try a simulated call with sample translation.
+3. Switch to Diya to see the family answers, RSVP in Together or call Aaji. Tap **Translate** to hear the current Marathi line again in English and see both captions.
 
-All three accounts share one sample household per browser profile. Use fictional content. Demo edits and uploads remain on the device after exit. **Reset demo family** clears this sample household. Calls, presence and AI outputs are simulated. Real invitations, push delivery and cross-device communication require signed-in accounts.
+All three accounts share one sample household per browser profile. Use fictional content. Demo edits and uploads remain on the device after exit. **Reset demo family** clears this sample household. The family and its presence are simulated. Interactive calls use live Sarvam services only after you grant microphone access. Real invitations, push delivery and cross-device communication require signed-in accounts.
+
+Choose **Guided call** for a free six-line story with playback controls and no microphone. Choose **Allow mic & start AI call** to speak with the selected character. In a group the first relative answers in interactive mode. The greeting is bundled, then Sarvam generates up to five short replies. **Translate** switches Marathi replies to English. The app falls back to the guided call when the live service is unavailable.
+
+The microphone only listens in interactive mode. Muting, minimizing or hiding the tab stops sending speech. Video calls show an illustrated speaker. **Camera on** opens a local preview that never goes to Sarvam. Voice calls show initials. See the [demo limits and deployment steps](backend/docs/AI_BUDGET_POLICY.md#interactive-demo-calls).
+
+The bundled MP3s use Sarvam Bulbul v3 with two voices. Sarvam Translate v1 supplied the English script, with a wording correction for the courtyard scene. Playback uses no API credits. To generate new dialogue, use new line IDs in `backend/scripts/render_demo_calls.py`, set `SARVAM_KEY` privately and run the script with the backend environment. This step spends credits only on missing translations and audio. Then run `node scripts/demo-levels.mjs` in `frontend` with `CHROMIUM_PATH` set to a Chromium executable to regenerate the mouth timing.
 
 For live accounts, configure `FAMILY_CONTENT_KEYS` on the backend before the frontend rollout.
 

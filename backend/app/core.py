@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     r2_access: SecretStr = SecretStr("")
     r2_secret: SecretStr = SecretStr("")
     sarvam_key: SecretStr = SecretStr("")
+    demo_daily_milli: int = Field(default=20000, ge=0, le=20000)
     budget_milli: int = Field(default=1100000, ge=0, le=1100000)
     user_milli: int = Field(default=50000, ge=0)
     operation_milli: int = Field(default=1000, ge=0)

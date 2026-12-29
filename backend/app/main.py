@@ -18,6 +18,7 @@ from . import (
     auth,
     calls,
     content,
+    demo_calls,
     devices,
     families,
     media,
@@ -157,6 +158,7 @@ for module in (
     sharing,
     push,
     content,
+    demo_calls,
     speech,
 ):
     app.include_router(module.router, prefix="/api/v1")

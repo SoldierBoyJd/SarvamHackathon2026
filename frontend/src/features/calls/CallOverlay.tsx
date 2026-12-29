@@ -1,26 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Expand, Languages, Maximize2, Mic, MicOff, Minimize2, MonitorUp, Phone, PhoneOff,
-  ScreenShareOff, Settings2, SwitchCamera, Video, VideoOff, Volume2, WifiOff, X } from 'lucide-react';
+  ScreenShareOff, Settings2, SwitchCamera, Video, VideoOff, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import { useCallStore } from './callStore';
 import { LiveTranslation } from '@/features/translation/LiveTranslation';
 import type { Remote } from './CallTransport';
 import './calls.css';
 
-function SampleCaptions() {
-  const lines = [
-    ['रविवारी सगळे येणार का?', 'Is everyone coming on Sunday?'],
-    ['मी पोहे बनवणार आहे.', 'I’m going to make poha.'],
-    ['तू चहा बनवशील का?', 'Will you make the tea?'],
-  ];
-  const [index, next] = useState(0);
-  const line = lines[index];
-  return <div className="call-notice">
-    <small>Sample captions · Marathi → English</small>
-    <div aria-live="polite"><p lang="mr">{line[0]}</p><strong>{line[1]}</strong></div>
-    <button className="min-h-11 underline" onClick={()=>next((index+1)%lines.length)}>Next line</button>
-  </div>;
-}
+const DemoCall = lazy(() => import('@/demo/DemoCall'));
 
 function clock(seconds:number) {
   return [Math.floor(seconds / 60),seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
@@ -144,7 +131,18 @@ export function CallOverlay() {
   const started = session?.startedAt;
   const open = !!session;
   useRing(status);
-  useEffect(() => { if (status !== 'active' || mini) translate(false); }, [status, mini, session?.id]);
+  useEffect(() => {
+    const leave = () => {
+      const state = useCallStore.getState();
+      if (state.session?.demo) state.endCall();
+    };
+    window.addEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      leave();
+    };
+  }, []);
+  useEffect(() => { if (status !== 'active' || (mini && !session?.demo)) translate(false); }, [status, mini, session?.id, session?.demo]);
   useLayoutEffect(() => {
     if (!open) return;
     const modal = dialog.current!;
@@ -160,7 +158,7 @@ export function CallOverlay() {
     return () => clearInterval(interval);
   },[started,open]);
   useEffect(() => {
-    if (!local || !navigator.mediaDevices?.enumerateDevices) return;
+    if (session?.demo || !local || !navigator.mediaDevices?.enumerateDevices) return;
     let disposed = false;
     const load = () => void navigator.mediaDevices.enumerateDevices().then(d => {
       if (!disposed) list(d.filter(item => item.deviceId));
@@ -168,7 +166,7 @@ export function CallOverlay() {
     load();
     navigator.mediaDevices.addEventListener('devicechange',load);
     return () => { disposed = true; navigator.mediaDevices.removeEventListener('devicechange',load); };
-  },[local]);
+  },[local,session?.demo]);
   if (!session) return null;
   const incoming = status === 'incoming';
   const media = !!local || session.demo;
@@ -186,7 +184,8 @@ export function CallOverlay() {
     const index = cameras.findIndex(d => d.deviceId === video?.getSettings().deviceId);
     call.switchDevice('video',cameras.length > 1 ? cameras[(index + 1) % cameras.length].deviceId : undefined);
   };
-  const mute = <Action name={call.muted?'Unmute':'Mute'} icon={call.muted?<MicOff/>:<Mic/>}
+  const mute = <Action name={call.muted?'Unmute':'Mute'} icon={session.demo
+    ? (call.muted?<VolumeX/>:<Volume2/>) : (call.muted?<MicOff/>:<Mic/>)}
     click={call.toggleMute} tone={call.muted?'off':''}/>;
   const hangup = <Action name={incoming?'Decline':'End call'} icon={<PhoneOff/>} click={call.endCall} tone="hangup"/>;
   return createPortal(<dialog className={'call-room' + (mini?' compact':'')} ref={dialog}
@@ -213,7 +212,16 @@ export function CallOverlay() {
         configure(false); call.toggleMinimize();
       }}>{mini?<Maximize2/>:<Minimize2/>}</button>}
     </header>
-    {!mini && <>
+    {session.demo && active && <Suspense fallback={mini?null:<div className="call-stage" role="status">Loading conversation…</div>}>
+      <DemoCall video={session.mode==='video'} peers={session.demoPeers}
+        mini={mini} muted={call.muted} translated={translation} notice={call.notice}>
+        {local && video && call.video && <div className="call-preview">
+          <Picture stream={local} mirror={video.getSettings().facingMode !== 'environment'}/>
+          <small>Only you</small>
+        </div>}
+      </DemoCall>
+    </Suspense>}
+    {!mini && !(session.demo && active) && <>
       <section className="call-stage">
         {started || status === 'connecting' ?
           <div className="call-grid" data-count={display.length}>
@@ -251,7 +259,6 @@ export function CallOverlay() {
           <small>If the speaker selector is unavailable, use your device’s audio controls.</small>
         </aside>}
       </section>
-      {active && session.demo && translation && <SampleCaptions/>}
       {active && !session.demo && translation && <LiveTranslation key={session.id} id={session.id}
         people={people} peers={peers} close={() => translate(false)} />}
       {call.notice && <p className="call-notice" role="status">{call.notice}</p>}
@@ -264,14 +271,14 @@ export function CallOverlay() {
       </> : <>
         {media && mute}
         {!mini && media && <>
-          {!call.sharing && <Action name={call.video?'Camera off':'Camera on'} disabled={call.switching}
+          {!call.sharing && (!session.demo || (active && session.mode === 'video')) && <Action name={call.video?'Camera off':'Camera on'} disabled={call.switching}
             click={call.toggleCamera} icon={call.video?<Video/>:<VideoOff/>} tone={!call.video?'off':''}/>}
-          {video && !call.sharing && (cameras.length > 1 || !!video.getSettings().facingMode) &&
+          {!session.demo && video && !call.sharing && (cameras.length > 1 || !!video.getSettings().facingMode) &&
             <Action name="Flip" click={flip} icon={<SwitchCamera/>} disabled={call.switching}/>}
           {!session.demo && typeof navigator.mediaDevices?.getDisplayMedia === 'function' && (active || call.sharing) &&
             <Action name={call.sharing?'Stop share':'Share'} click={call.shareScreen} disabled={call.switching}
               icon={call.sharing?<ScreenShareOff/>:<MonitorUp/>} tone={call.sharing?'off':''}/>}
-          {local && <Action name="Devices" click={() => configure(!settings)} icon={devices.length?<Settings2/>:<Camera/>}/>}
+          {!session.demo && local && <Action name="Devices" click={() => configure(!settings)} icon={devices.length?<Settings2/>:<Camera/>}/>}
         </>}
         {hangup}
       </>}
