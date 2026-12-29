@@ -131,6 +131,7 @@ async def rename(fid: UUID, body: Rename, db: DB, s: Auth) -> Profile:
 async def delete_family(fid: UUID, db: DB, s: Auth, tasks: BackgroundTasks) -> bool:
     family = await permit(db, fid, s.user_id, "owner", True)
     db.info["directory_updates"] = await member_ids(db, fid)
+    db.info["disconnect"] = {"family": fid}
     # Delete dependents first, in the same transaction as the home. Accounts,
     # devices, audit history and any other families remain independent.
     passes = select(HomeLink.id).where(HomeLink.family_id == fid)
@@ -314,6 +315,7 @@ async def remove(fid: UUID, uid: UUID, db: DB, s: Auth) -> bool:
     await cancel(db, fid, uid)
     db.info["home_updates"] = (await member_ids(db, fid)) - {uid}
     db.info["directory_updates"] = {uid}
+    db.info["disconnect"] = {"family": fid, "user": uid}
     await db.execute(
         delete(FamilyKeyBox).where(
             FamilyKeyBox.family_id == fid,

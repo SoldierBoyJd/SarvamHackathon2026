@@ -9,7 +9,8 @@ import {
   MessageCircleHeart, MessageCircle, Phone, ArrowLeft, ArrowRight, ArrowUpRight, Check, Heart, BookOpen,
   Image as Photo, Mic, Pencil, Square, X,
 } from 'lucide-react';
-import { familyService, publishEntry, respond } from '@/services/familyService';
+import { activityKey, QuestionTools, useActivities } from '@/features/activities/questions';
+import { familyService, respond } from '@/services/familyService';
 import { useToastStore } from '@/components/feedback/Toast';
 import { useWorldStore } from '@/world/worldStore';
 import { BRAND } from '@/config/brand';
@@ -22,7 +23,8 @@ function greeting() {
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-function Question({ prompt, activity }: { prompt: string; activity?: FamilyActivity }) {
+function Question({ activity, query }: { activity?: FamilyActivity; query: ReturnType<typeof useActivities> }) {
+  const prompt = activity?.prompt || '';
   const home = useFamilyHome();
   const queries = useQueryClient();
   const pushToast = useToastStore(s => s.pushToast);
@@ -33,19 +35,22 @@ function Question({ prompt, activity }: { prompt: string; activity?: FamilyActiv
   const self = home?.user.id ?? 'member-aarav';
   const answer = activity?.responses.filter(r => r.memberId === self).at(-1)?.answerText;
   async function share() {
-    if (busy || recording || (!draft.trim() && !attachment)) return;
+    if (!activity || activity.locked || activity.completed || busy || recording || (!draft.trim() && !attachment)) return;
     setBusy(true);
     const text = draft.trim() || (attachment?.type === 'voice' ? 'Voice note' : 'Photo');
     const photoUrl = attachment?.type === 'photo' ? attachment.url : undefined;
     const voiceUrl = attachment?.type === 'voice' ? attachment.url : undefined;
     try {
       if (home) {
-        const id = activity?.id ?? (await publishEntry('activities', 'daily_question',
-          new Date().toISOString().slice(0, 10), { title: 'Family question', prompt })).id;
-        await respond('activities', id, { text, photoUrl, voiceUrl });
-        await queries.invalidateQueries({ queryKey: ['activities'] });
+        const id = await respond('activities', activity.id, { text, photoUrl, voiceUrl });
+        queries.setQueryData<FamilyActivity[]>(activityKey(home.active.id), old => old?.map(item =>
+          item.id === activity.id && !item.responses.some(r => r.id === id)
+            ? { ...item, userParticipated: true, responses: [...item.responses, {
+              id, memberId: self, memberName: home.user.name, relationshipLabel: 'You',
+              answerText: text, photoUrl, voiceUrl, createdAt: 'Just now',
+            }] } : item));
       } else {
-        queries.setQueryData<FamilyActivity[]>(['activities'], old => old?.map(item =>
+        queries.setQueryData<FamilyActivity[]>(activityKey(), old => old?.map(item =>
           item.id === activity?.id ? { ...item, userParticipated: true, responses: [...item.responses, {
             id: crypto.randomUUID(), memberId: self, memberName: 'Aarav', relationshipLabel: 'You',
             answerText: text, photoUrl, voiceUrl, createdAt: 'Just now',
@@ -60,8 +65,17 @@ function Question({ prompt, activity }: { prompt: string; activity?: FamilyActiv
   return (
     <section className="question-chapter" id="question" aria-labelledby="question-title">
       <div className="question-content">
-        <p className="micro chapter-tag">Today’s family question</p>
-        <h2 id="question-title"><em>{prompt.split(' ')[0]}</em> {prompt.split(' ').slice(1).join(' ')}</h2>
+        <p className="micro chapter-tag">Latest family question</p>
+        {!activity ? <>
+          <h2 id="question-title">{query.isPending ? 'Loading your question…' :
+            query.isError ? 'Couldn’t load family questions' : 'What would you like to ask your family?'}</h2>
+          {query.isError ? <button className="glass-link" onClick={() => void query.refetch()}>Try again</button> :
+            !query.isPending && <Link className="glass-link" to="/activities?ask=1">Ask a question <ArrowUpRight /></Link>}
+        </> : <>
+        <h2 id="question-title" className="[overflow-wrap:anywhere]">{activity.locked ? 'Encrypted family question' :
+          <><em>{prompt.split(' ')[0]}</em> {prompt.split(' ').slice(1).join(' ')}</>}</h2>
+        {query.isError && <button className="glass-link" onClick={() => void query.refetch()}>Refresh saved question</button>}
+        {!activity.locked && !activity.completed && <>
         <div className="response-actions">
           <button className="glass-link" onClick={record} disabled={busy}>
             {recording ? <><Square /> Stop</> : <><Mic /> Record</>}
@@ -85,7 +99,10 @@ function Question({ prompt, activity }: { prompt: string; activity?: FamilyActiv
             <Check size={16} />Share
           </button>
         </form> : answer && <p className="response-note">{answer}</p>}
-        <Link className="micro response-link" to="/activities">Read family answers <ArrowUpRight size={16} /></Link>
+        </>}
+        <QuestionTools key={activity.id + ':' + activity.version} item={activity} />
+        <Link className="micro response-link" to={'/activities?question=' + encodeURIComponent(activity.id)}>Read family answers <ArrowUpRight size={16} /></Link>
+        </>}
       </div>
     </section>
   );
@@ -111,7 +128,8 @@ export function HomePage() {
   const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? 'Aarav';
   const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations, enabled: nearJournal });
   const { data: memories = [] } = useQuery({ queryKey: ['memories'], queryFn: familyService.getMemories, enabled: nearJournal });
-  const { data: activities = [] } = useQuery({ queryKey: ['activities'], queryFn: familyService.getActivities });
+  const activityQuery = useActivities();
+  const latest = activityQuery.data?.find(item => item.kind === 'daily_question' && !item.completed);
   const { data: events = [] } = useQuery({ queryKey: ['together-events'], queryFn: familyService.getTogetherEvents, enabled: nearJournal });
   const [slide, setSlide] = useState(0);
   const [direction, setDirection] = useState(0);
@@ -127,7 +145,7 @@ export function HomePage() {
   const links = [
     { name: 'Chats', to: '/conversations', headline: conversations[0]?.title ?? "Start a conversation", detail: conversations[0]?.lastMessagePreview },
     { name: 'Together', to: '/together', headline: events[0]?.title ?? 'Plan a gathering', detail: events[0]?.dateLabel },
-    { name: 'Activities', to: '/activities', headline: activities[0]?.title ?? 'Ask a question', detail: 'See everyone’s answers' },
+    { name: 'Activities', to: '/activities', headline: latest?.title ?? 'Ask a question', detail: 'See everyone’s answers' },
     { name: 'Calls', to: '/calls', headline: 'Call the family', detail: 'Voice and video' },
   ];
   return (
@@ -157,7 +175,7 @@ export function HomePage() {
           </div>
         </section>
         <div ref={question} tabIndex={-1}>
-          <Question key={activities[0]?.id} activity={activities[0]} prompt={activities[0]?.prompt ?? 'What sound from childhood makes you feel at home?'} />
+          <Question key={latest?.id} activity={latest} query={activityQuery} />
         </div>
       </div>
       <div className="journal" ref={journal}>

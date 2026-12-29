@@ -77,7 +77,8 @@ function loadFamilyKeyMap(familyId: string): StoredFamilyKeys {
 
 function saveFamilyKeyMap(familyId: string, map: StoredFamilyKeys): void {
   try {
-    localStorage.setItem(FAMILY_KEYS_PREFIX + familyId, JSON.stringify(map));
+    // A second tab may have learned another key during asynchronous unwrap.
+    localStorage.setItem(FAMILY_KEYS_PREFIX + familyId, JSON.stringify({ ...loadFamilyKeyMap(familyId), ...map }));
   } catch {
     // Storage quota or private browsing; keys remain usable if already stored.
   }
@@ -85,6 +86,7 @@ function saveFamilyKeyMap(familyId: string, map: StoredFamilyKeys): void {
 
 let activeFamilyId = '';
 let inflightSync: Promise<boolean> | null = null;
+let queuedSync: Promise<boolean> | undefined;
 let publishedDeviceId = '';
 let lastExchange: { family: string; device: string; at: number } | undefined;
 
@@ -92,6 +94,7 @@ export function setActiveEncryptionFamily(familyId: string | null) {
   if (familyId !== activeFamilyId) {
     lastExchange = undefined;
     inflightSync = null;
+    queuedSync = undefined;
   }
   activeFamilyId = familyId ?? '';
 }
@@ -213,20 +216,34 @@ async function ensureLocalKeyForFamily(familyId: string): Promise<{ kid: string;
  */
 export async function syncFamilyKeys(force = false): Promise<boolean> {
   if (!isLiveSession()) return false;
-  if (inflightSync && !force) return inflightSync;
+  if (inflightSync) {
+    if (!force) return inflightSync;
+    // An incoming key notification can arrive mid-exchange. Run one more
+    // exchange afterwards, never two writers to the same key ring at once.
+    if (!queuedSync) {
+      const family = activeFamilyId;
+      queuedSync = inflightSync.catch(() => false).then(() => {
+        if (family !== activeFamilyId) return false;
+        queuedSync = undefined;
+        return syncFamilyKeys(true);
+      });
+    }
+    return queuedSync;
+  }
   const job = (async () => {
     const ctx = await ensureLiveContext();
     // A burst of page reads and sends can share the same successful exchange.
     // Key notifications and failed decryptions bypass this short cooldown.
     if (!force && lastExchange?.family === ctx.familyId && lastExchange.device === ctx.deviceId &&
       Date.now() - lastExchange.at < 30000) return false;
-    activeFamilyId = ctx.familyId;
+    if (activeFamilyId !== ctx.familyId) return false;
     const ecdh = await getOrCreateEcdh();
     if (publishedDeviceId !== ctx.deviceId) {
       await apnaaApi.publishEncKey(ctx.deviceId, ecdh.pubStr);
       publishedDeviceId = ctx.deviceId;
     }
     const state = await apnaaApi.keyExchange(ctx.familyId);
+    if (activeFamilyId !== ctx.familyId) return false;
     const map = loadFamilyKeyMap(ctx.familyId);
     let learnedNew = false;
 
@@ -251,7 +268,9 @@ export async function syncFamilyKeys(force = false): Promise<boolean> {
       const legacyKid = await computeKeyId(fromBase64(legacyRaw));
       map[legacyKid] = legacyRaw;
     }
+    if (activeFamilyId !== ctx.familyId) return false;
     saveFamilyKeyMap(ctx.familyId, map);
+    if (learnedNew) window.dispatchEvent(new CustomEvent('apnaa:keys-ready', { detail: ctx.familyId }));
 
     // 3. Wrap all keys we hold for any family device missing them.
     const existingSet = new Set(state.existing.map((e) => `${e.device_id}:${e.key_id}`));

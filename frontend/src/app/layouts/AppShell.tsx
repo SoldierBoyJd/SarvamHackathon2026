@@ -1,7 +1,7 @@
 import { useCompactChat } from '@/features/conversations/useCompactChat';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { Box, CornerDownRight, Menu, Search, Sprout } from 'lucide-react';
+import { Box, CornerDownRight, Menu, Search, TreeDeciduous } from 'lucide-react';
 import { FamilySidebar, FAMILY_ROOMS, ThemeSwitch, type Panel } from '@/components/navigation/FamilySidebar';
 import { RoomInteractions } from '@/components/scene/RoomInteractions';
 import { ParticleScene } from '@/components/scene/ParticleScene';
@@ -14,7 +14,7 @@ import { useWorldStore } from '@/world/worldStore';
 import type { DestinationId } from '@/world/types';
 
 const WorldCanvas = lazy(() => import('@/world/WorldCanvas').then(m => ({ default: m.WorldCanvas })));
-const shortcuts = FAMILY_ROOMS.filter(r => ['/conversations', '/memories', '/together'].includes(r.to));
+const shortcuts = FAMILY_ROOMS.filter(r => ['/conversations', '/memories', '/together', '/roots'].includes(r.to));
 
 function Wordmark() {
   return (
@@ -112,9 +112,11 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
       <header className={`site-header ${scrolled && !showWorld ? 'is-scrolled' : ''}`}>
         <Wordmark />
         <nav className="room-shortcuts micro" aria-label="Quick navigation">
-          {shortcuts.map(({ to, label }) => <NavLink key={to} to={to}>{label}</NavLink>)}
+          {shortcuts.map(({ to, label }) => <NavLink key={to} to={to}>
+            {to === '/roots' && <TreeDeciduous size={16} aria-hidden="true" />}{label}
+          </NavLink>)}
           <button className="menu-trigger" aria-haspopup="dialog" onClick={() => setPanel('menu')}>
-            <Sprout size={16} />Menu
+            <Menu size={16} />Menu
           </button>
         </nav>
         <div className="header-tools">
@@ -137,6 +139,7 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
       {(!thread || !compactChat || showWorld) && <div className="floating-nav" ref={dock}>
         <button aria-label="Open menu" aria-haspopup="dialog" onClick={() => setPanel('menu')}><Menu /></button>
         <Wordmark />
+        <NavLink className="roots-shortcut" to="/roots"><TreeDeciduous size={19} aria-hidden="true" />Our Roots</NavLink>
         <NavLink className="helper-orb" to="/ai-companion" title="AI helper" aria-label="AI helper" />
       </div>}
       {showWorld && <button className="return-button glass-link" onClick={toggle3D}>Return to 2D</button>}

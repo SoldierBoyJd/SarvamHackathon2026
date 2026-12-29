@@ -204,8 +204,8 @@ export const FamilyPage: React.FC = () => {
                           initials={member.initials}
                           accentColor={member.accentColor}
                           size="md"
-                          isOnline={member.isOnline}
-                          showStatus
+                          isOnline={home ? home.online?.has(member.id) : member.isOnline}
+                          showStatus={!home || !!home.online}
                         />
                         <div className="min-w-0">
                           <p className="truncate font-display text-xl font-medium text-[var(--room-text)]">
@@ -271,8 +271,8 @@ export const FamilyPage: React.FC = () => {
                     initials={selectedMember.initials}
                     accentColor={selectedMember.accentColor}
                     size="lg"
-                    isOnline={selectedMember.isOnline}
-                    showStatus
+                    isOnline={home ? home.online?.has(selectedMember.id) : selectedMember.isOnline}
+                    showStatus={!home || !!home.online}
                   />
                   <div className="min-w-0 [overflow-wrap:anywhere]">
                     <p className="text-[11px] font-semibold tracking-wider text-[var(--accent-terracotta)] uppercase">
@@ -282,7 +282,9 @@ export const FamilyPage: React.FC = () => {
                       {selectedMember.name}
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--room-ink)]">
-                      {selectedMember.isOnline ? `Active in ${BRAND.name}` : 'Quietly offline'}
+                      {home && !home.online ? 'Checking status…' :
+                        (home ? home.online?.has(selectedMember.id) : selectedMember.isOnline)
+                          ? `Active in ${BRAND.name}` : 'Quietly offline'}
                     </p>
                   </div>
                 </div>

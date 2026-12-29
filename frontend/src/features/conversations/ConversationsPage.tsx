@@ -97,6 +97,7 @@ export const ConversationsPage: React.FC = () => {
 
   const home = useFamilyHome();
   const selfId = home?.user.id ?? CURRENT_USER_ID;
+  const onlinePeer = (ids: string[]) => ids.some(id => id !== selfId && home?.online?.has(id));
   const selfName = home?.user.name || (home ? 'You' : 'Aarav');
   // Never let a stale or inaccessible thread address a different recipient.
   const activeConversation = requested ? conversations.find(c => c.id === requested) : conversations[0];
@@ -583,7 +584,7 @@ export const ConversationsPage: React.FC = () => {
                         {conv.title}
                       </p>
                       <span className="shrink-0 font-mono-meta text-[11px] text-[var(--room-muted)]/70">
-                        {conv.lastMessageAt}
+                        {conv.kind === 'direct' && home ? (onlinePeer(conv.participantIds) ? 'Online' : '') : conv.lastMessageAt}
                       </span>
                     </div>
                     <p className="mt-1 truncate text-xs text-[var(--room-muted)]/75">
@@ -636,7 +637,7 @@ export const ConversationsPage: React.FC = () => {
                   </div>
                   <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#9FD1B9]">
                     <Lock className="h-3 w-3 shrink-0" />
-                    <span className="truncate">Private to your family{activeConversation.topic ? <span className="hidden lg:inline"> · {activeConversation.topic}</span> : null}</span>
+                    <span className="truncate">{activeConversation.kind === 'direct' && onlinePeer(activeConversation.participantIds) && 'Online · '}Private to your family{activeConversation.topic ? <span className="hidden lg:inline"> · {activeConversation.topic}</span> : null}</span>
                   </p>
                 </div>
               </div>

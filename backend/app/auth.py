@@ -281,6 +281,7 @@ async def rename(body: Rename, db: DB, s: Auth) -> Profile:
 async def revoke_sessions(body: ProviderProof, db: DB) -> bool:
     # A password recovery tab has verified provider credentials but no Apnaa cookie.
     uid, _, _ = await run_in_threadpool(verify, body.access_token)
+    db.info["disconnect"] = {"user": uid}
     await db.execute(
         update(Session)
         .where(Session.user_id == uid, Session.revoked.is_(False))
@@ -297,6 +298,7 @@ async def revoke_sessions(body: ProviderProof, db: DB) -> bool:
 @router.post("/logout")
 async def logout(db: DB, s: Auth, response: Response) -> bool:
     s.revoked = True
+    db.info["disconnect"] = {"session": s.id}
     if s.device_id:
         await db.execute(delete(PushSubscription).where(PushSubscription.device_id == s.device_id))
     db.add(Audit(actor=s.user_id, action="logout", target=s.id))

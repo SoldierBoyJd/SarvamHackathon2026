@@ -19,6 +19,7 @@ type Directory = { user: Account; families: Profile[]; active?: Profile };
 type OpenFamily = (id?: string) => void;
 const Home = createContext<(Directory & {
   active: Profile;
+  online?: ReadonlySet<string>;
   openFamily: OpenFamily;
   onSaved: (u: Account) => void;
   onRenamed: (family: Profile) => void;
@@ -41,6 +42,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
     return () => navigator.serviceWorker.removeEventListener('message', openMessage);
   }, [navigate]);
   const queries = useQueryClient();
+  const [online, setOnline] = useState<ReadonlySet<string>>();
   const [directory, setDirectory] = useState<Directory>();
   // Reuse the session profile on first load. Family changes request a fresh one.
   const [requested, request] = useState<{ id?: string; account?: Account }>({ account });
@@ -66,7 +68,9 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
 
   // Invitation updates are available before a first home or device exists.
   useEffect(() => {
+    setOnline(undefined);
     if (!directory) return;
+    const family = directory.active?.id;
     let disposed = false;
     let ws: WebSocket | undefined;
     let timer: number;
@@ -84,6 +88,31 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
       }
       setDirectory(prev => prev && { ...prev, families, active });
     }
+    function onKeysReady(event: Event) {
+      if (!family || disposed) return;
+      if (event instanceof StorageEvent ? event.key !== 'apnaa:e2ee:keys:' + family :
+          (event as CustomEvent).detail !== family) return;
+      for (const key of ['messages', 'memories', 'activities', 'together-events', 'roots']) {
+        void queries.invalidateQueries({ queryKey: [key] });
+      }
+    }
+    window.addEventListener('apnaa:keys-ready', onKeysReady);
+    window.addEventListener('storage', onKeysReady);
+    function reportVisibility() {
+      if (family && ws?.readyState === WebSocket.OPEN)
+        ws.send(document.hidden ? 'away' : 'active');
+    }
+    function onVisibility() {
+      if (document.hidden) reportVisibility();
+      else if (ws?.readyState === WebSocket.OPEN && Date.now() - lastFrame > 55000) {
+        setOnline(undefined);
+        ws.close();
+      } else reportVisibility();
+    }
+    function onOffline() {
+      setOnline(undefined);
+      ws?.close();
+    }
     function onFocus() {
       if (ws?.readyState === WebSocket.OPEN && Date.now() - lastFrame < 55000) return;
       recover();
@@ -93,6 +122,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
         void useCallStore.getState().handleCallEvent();
     }
     function leave() {
+      if (family && ws?.readyState === WebSocket.OPEN) ws.send('away');
       if (useCallStore.getState().session) useCallStore.getState().endCall();
     }
     let lastFrame = 0;
@@ -106,6 +136,9 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
       recover();
     }, 15000);
     window.addEventListener('online', recover);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('pageshow', onVisibility);
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
     window.addEventListener('pagehide', leave);
     function retry() {
@@ -118,9 +151,14 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
         if (directory?.active) await ensureLiveContext();
         if (disposed) return;
         const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws');
+        ws = new WebSocket(scheme + '//' + location.host + '/api/v1/ws' +
+          (family ? '?family=' + encodeURIComponent(family) : ''));
         ws.onclose = event => {
           if (disposed) return;
+          setOnline(undefined);
+          // A removed member loses access to the family socket immediately,
+          // before the usual directory event can reach that connection.
+          if (family && event.code === 1008) void refreshDirectory().catch(() => undefined);
           if (event.code === 1008) window.dispatchEvent(new Event('apnaa:check-session'));
           reconnecting = true;
           retry();
@@ -129,10 +167,11 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
           if (disposed) return;
           lastFrame = Date.now();
           delay = 1500;
+          reportVisibility();
           if (reconnecting) {
             void refreshDirectory().catch(() => undefined);
             if (directory?.active) void syncFamilyKeys(true).catch(() => undefined);
-            for (const key of ['members','invitations','requests','manage','call-history','messages','conversations','roots']) {
+            for (const key of ['members','invitations','requests','manage','call-history','messages','conversations','roots','activities']) {
               void queries.invalidateQueries({ queryKey: [key] });
             }
           }
@@ -142,6 +181,12 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
           if (disposed) return;
           lastFrame = Date.now();
           const msg = JSON.parse(event.data);
+          if (msg.type === 'heartbeat') reportVisibility();
+          if (msg.type === 'presence' && msg.family === family && Array.isArray(msg.online)) {
+            setOnline(new Set<string>(msg.online));
+          }
+          if (msg.type === 'activities' && msg.family === family)
+            void queries.invalidateQueries({ queryKey: ['activities'] });
           if (msg.type === 'families') void refreshDirectory().catch(() => undefined);
           if (msg.type === 'roots' && msg.family === directory?.active?.id)
             void queries.invalidateQueries({queryKey: ['roots', msg.family]});
@@ -152,13 +197,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
             if (directory?.active) void syncFamilyKeys(true).catch(() => undefined);
           }
           if (msg.type === 'keys' && directory?.active) {
-            void syncFamilyKeys(true).then(learned => {
-              if (learned && !disposed) {
-                for (const key of ['messages', 'memories', 'activities', 'together-events', 'roots']) {
-                  void queries.invalidateQueries({ queryKey: [key] });
-                }
-              }
-            }).catch(() => undefined);
+            void syncFamilyKeys(true).catch(() => undefined);
           }
           if (msg.type === 'message' || msg.type === 'sync') {
             const thread = typeof msg.thread === 'string' ? msg.thread : undefined;
@@ -183,7 +222,12 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
     return () => {
       disposed = true;
       window.clearInterval(inbox);
+      window.removeEventListener('apnaa:keys-ready', onKeysReady);
+      window.removeEventListener('storage', onKeysReady);
       window.removeEventListener('online', recover);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pageshow', onVisibility);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', leave);
       window.clearTimeout(timer);
@@ -262,7 +306,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
     </div></section>
   </main>;
   if (directory?.active) {
-    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, openFamily, onSaved, onRenamed }}>
+    return <Home.Provider key={directory.active.id} value={{ ...directory, active: directory.active, online, openFamily, onSaved, onRenamed }}>
       {children}
     </Home.Provider>;
   }

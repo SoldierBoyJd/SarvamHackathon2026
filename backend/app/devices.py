@@ -128,6 +128,7 @@ async def revoke(did: UUID, s: Auth, db: DB) -> bool:
     device = await db.get(Device, did, with_for_update=True)
     check(device and device.user_id == s.user_id, 404, "not_found")
     device.revoked_at = now()
+    db.info["disconnect"] = {"device": did}
     await db.execute(delete(PushSubscription).where(PushSubscription.device_id == did))
     await db.execute(update(Session).where(Session.device_id == did).values(revoked=True))
     db.add(Audit(actor=s.user_id, action="revoke_device", target=did))
@@ -234,9 +235,14 @@ async def publish_enc_key(did: UUID, body: EncKeyUpload, s: Auth, db: DB) -> boo
     check(bound(s) == did)
     device = await db.get(Device, did)
     check(device and not device.revoked_at, 404, "not_found")
-    changed = device.enc_public_key != body.enc_public_key
+    previous = device.enc_public_key
+    changed = previous != body.enc_public_key
     device.enc_public_key = body.enc_public_key
     if changed:
+        # Boxes encrypted to a replaced browser identity cannot be opened
+        # by the new identity. Let authorized peers republish them.
+        if previous:
+            await db.execute(delete(FamilyKeyBox).where(FamilyKeyBox.device_id == did))
         fids = (
             await db.scalars(select(Member.family_id).where(Member.user_id == s.user_id))
         ).all()
@@ -246,7 +252,7 @@ async def publish_enc_key(did: UUID, body: EncKeyUpload, s: Auth, db: DB) -> boo
                     await db.scalars(select(Member.user_id).where(Member.family_id.in_(fids)))
                 ).all()
             )
-            peers_ids.discard(s.user_id)
+            # Include the same account's other signed-in devices.
             if peers_ids:
                 db.info.setdefault("key_updates", set()).update(peers_ids)
     return True

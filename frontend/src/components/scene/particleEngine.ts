@@ -43,15 +43,20 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   const shape = makeShapes(particles);
   const portrait = shape('family');
   const atlas = beadAtlas();
-  const batch = beadBatch(canvas, atlas, particles.length, request);
-  const ctx = batch ? null : canvas.getContext('2d');
-  if (!batch && !ctx) return;
   // Angle addition keeps the per-frame trigonometry independent of bead count.
   const phases = new Float32Array(particles.length * 4);
   particles.forEach(({ phase }, i) => {
     phases.set([Math.sin(phase), Math.cos(phase), Math.sin(3 * phase), Math.cos(3 * phase)], i * 4);
   });
-  let appliedJourney = 0, previousJourney = -1, previousSize = 0;
+  const batch = beadBatch(canvas, atlas, particles, phases, portrait, request);
+  const ctx = batch ? null : canvas.getContext('2d');
+  if (!batch && !ctx) return;
+  const mist = shell.querySelector<HTMLElement>('.lake-mist');
+  let appliedJourney = -1, previousJourney = -1, previousProgress = -1, previousSize = 0;
+  let story: HTMLElement | null = null;
+  let opening: HTMLElement | null = null;
+  let pin: {x:number; y:number; dx:number; dy:number; size:number; start:number; end:number} | null = null;
+  let scrolled = false, scrollingUntil = 0, height = 0;
   // Cache the actual in-flight position, including any interrupted morph.
   const current = new Float32Array(particles.length * 3);
   const from = current.slice();
@@ -69,35 +74,70 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   const welcome = document.querySelector<HTMLDialogElement>('#welcome[open]');
 
   function request() {
-    if (!frame && visible && !paused && !document.hidden && !welcome?.open) frame = requestAnimationFrame(draw);
+    if (!frame && (visible || scrolled) && !paused && !document.hidden && !welcome?.open) frame = requestAnimationFrame(draw);
   }
   welcome?.addEventListener('close', request, { once: true });
 
+  function scroll() {
+    scrolled = true;
+    request();
+  }
+
+  // Read the sticky bounds on layout changes only. Both the hit target and
+  // the canvas use the same offset, including when the pin leaves the screen.
   function measure() {
     if (!button || paused || !destination) return;
-    const home = destination === 'home';
-    const height = shell.clientHeight;
-    const nextJourney = home ? smooth(window.scrollY / Math.max(1, height)) : 0;
-    journey = reduced ? Number(nextJourney >= .5) : nextJourney;
-    if (journey !== appliedJourney || home && !pose) {
-      const value = String(journey);
-      button.closest<HTMLElement>('.lake-story')?.style.setProperty('--journey', value);
-      shell.querySelector<HTMLElement>('.lake-mist')?.style.setProperty('--journey', value);
+    height = shell.clientHeight;
+    pin = null;
+    if (story && button.parentElement && destination === 'home') {
+      const parent = button.parentElement;
+      const bounds = story.getBoundingClientRect();
+      const style = getComputedStyle(button);
+      pin = {
+        x: parent.getBoundingClientRect().left + button.offsetLeft,
+        y: button.offsetTop, size: button.getBoundingClientRect().width,
+        dx: Number(style.getPropertyValue('--travel-x')) * parent.clientWidth,
+        dy: Number(style.getPropertyValue('--travel-y')) * parent.clientHeight,
+        start: bounds.top + scrollY, end: bounds.bottom + scrollY - parent.clientHeight,
+      };
+      appliedJourney = -1;
     }
-    appliedJourney = journey;
-    const rect = button.getBoundingClientRect();
-    const size = Math.min(rect.width, rect.height);
-    target = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, size };
-    visible = size > 0 && rect.bottom + size * .25 > 0 && rect.top - size * .25 < height;
-    if (canvas.hidden === visible) canvas.hidden = !visible;
-    scrollTilt = home ? 0 : clamp(window.scrollY / Math.max(size * 1.5, 1));
-    if (!visible) pose = origin = null;
+    position();
     request();
+  }
+
+  function position() {
+    scrolled = false;
+    if (!button) return;
+    const home = destination === 'home';
+    const y = window.scrollY;
+    const nextJourney = home ? smooth(y / Math.max(1, height)) : 0;
+    journey = reduced ? Number(nextJourney >= .5) : nextJourney;
+    if (pin) {
+      const dx = pin.dx * journey, dy = pin.dy * journey;
+      const top = Math.max(pin.start - y, Math.min(0, pin.end - y));
+      target = { x: pin.x + dx, y: top + pin.y + dy, size: pin.size };
+      if (journey !== appliedJourney) button.style.transform = `translate3d(${dx}px,${dy}px,0)`;
+    } else {
+      const rect = button.getBoundingClientRect();
+      target = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, size: Math.min(rect.width, rect.height) };
+    }
+    if (journey !== appliedJourney) {
+      const value = String(journey);
+      opening?.style.setProperty('--journey', value);
+      mist?.style.setProperty('--journey', value);
+      appliedJourney = journey;
+    }
+    const size = target.size;
+    visible = size > 0 && target.y + size * .75 > 0 && target.y - size * .75 < height;
+    if (canvas.hidden === visible) canvas.hidden = !visible;
+    scrollTilt = home ? 0 : clamp(y / Math.max(size * 1.5, 1));
+    if (!visible) pose = origin = null;
   }
 
   function resize() {
     measure();
-    if (!target || !visible) return;
+    if (!target || !target.size) return;
     // The canvas spans twice the slot width. Keep all beads and enough
     // pixels for the full spread, even on high-density screens.
     const physical = target.size * 2 * Math.max(1.5, devicePixelRatio);
@@ -107,6 +147,10 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
 
   function draw(now: number) {
     frame = 0;
+    if (scrolled) {
+      scrollingUntil = now + 120;
+      position();
+    }
     if (!visible || paused || !target) return;
     const interactive = dragging || pulse > 0 || Math.abs(velocity) > .35 ||
       now - morphStart < 1000 || now - flightStart < 760 || now - arrivalStart < 1300 ||
@@ -116,9 +160,6 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       request();
       return;
     }
-    const step = reduced ? 0 : Math.min(.05, (now - last) / 1000);
-    last = now;
-    time += step;
     const progress = reduced ? 1 : clamp((now - morphStart) / 990);
     const flight = reduced || !origin ? 1 : smooth((now - flightStart) / 760);
     const arc = Math.sin(Math.PI * flight);
@@ -130,10 +171,18 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       size: mix(origin.size, target.size, flight) * (1 + .22 * arc),
     } : target;
     const size = pose.size * (1 - scrollTilt * .18);
-    if (previousPose !== pose || previousSize !== size) {
+    if (previousPose?.x !== pose.x || previousPose.y !== pose.y || previousSize !== size) {
       canvas.style.transform = 'translate3d(' + (pose.x - size) + 'px,' + (pose.y - size) + 'px,0) scale(' + (size / 256) + ')';
       previousSize = size;
     }
+    // Even on the software fallback keep positioning at display speed.
+    if (!batch && !reduced && !dragging && now - last < 1000 / 30 - 1) {
+      request();
+      return;
+    }
+    const step = reduced ? 0 : Math.min(.05, (now - last) / 1000);
+    last = now;
+    time += step;
     if (!dragging) {
       spin += velocity * step;
       velocity *= Math.exp(-step * 3.5);
@@ -155,22 +204,40 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     pulse = Math.max(0, pulse - step * .85);
     const arrival = reduced ? 0 : Math.max(0, 1 - (now - arrivalStart) / 1300) ** 3;
     const scatter = arrival * .95 + burst * .75 + Math.sin(Math.PI * journey) * .43 + sweep * .62;
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    if (batch) {
+      batch.draw(progress, journey, sweep, scatter, ct, st, cp, sp, cy, unit, time);
+    } else if (ctx) {
+      if (progress !== previousProgress || journey !== previousJourney) interpolate(progress, journey);
+      paint2d(ctx, center, cy, unit, sweep, scatter, ct, st, cp, sp,
+        !reduced && now < scrollingUntil && !dragging);
+    }
+    previousProgress = progress;
+    previousJourney = journey;
+    if (!reduced) request();
+  }
+
+  // WebGL only needs a CPU snapshot when navigation interrupts the animation.
+  function interpolate(progress: number, fraction: number) {
+    for (let i = 0; i < particles.length; i++) {
+      const blend = progress === 1 ? 1 : smooth((progress - .23 * particles[i].tint) / .77);
+      for (let k = i * 3; k < i * 3 + 3; k++) {
+        current[k] = mix(from[k], mix(to[k], portrait[k], fraction), blend);
+      }
+    }
+  }
+
+  function paint2d(ctx: CanvasRenderingContext2D, center:number, cy:number, unit:number,
+    sweep:number, scatter:number, ct:number, st:number, cp:number, sp:number, scrolling:boolean) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     const sw = Math.sin(time * 1.35), cw = Math.cos(time * 1.35);
     const sy = Math.sin(time), cyPhase = Math.cos(time);
     const sl = Math.sin(time * 2.5), cl = Math.cos(time * 2.5);
-    if (progress < 1 || journey !== previousJourney) {
-      for (let i = 0; i < particles.length; i++) {
-        const blend = progress === 1 ? 1 : smooth((progress - .23 * particles[i].tint) / .77);
-        for (let k = i * 3; k < i * 3 + 3; k++) {
-          current[k] = mix(from[k], mix(to[k], portrait[k], journey), blend);
-        }
-      }
-      previousJourney = progress < 1 ? -1 : journey;
-    }
     let alpha = 1;
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
+      // Canvas 2D issues a separate draw call per bead. While swiping,
+      // keep the brightest glints and the large beads that define the shape.
+      if (scrolling && !p.sparkle && p.size < .039) continue;
       const k = 3 * i;
       const j = i * 4;
       const wave = cw * phases[j] + sw * phases[j+1];
@@ -184,16 +251,10 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       const shine = Math.max(0, cl * phases[j+3] - sl * phases[j+2]);
       const cube = shine * shine * shine;
       const twinkle = cube * cube * cube * cube;
-      const d = Math.max(1.2, unit * p.size * (1 + depth * 0.25 + wave * 0.13));
+      const d = Math.max(1.2, unit * p.size * (scrolling ? 1.22 : 1) * (1 + depth * 0.25 + wave * 0.13));
       const light = p.tint * 4.1 + depth * 2 + 1.1 + y + x * -0.85 + twinkle * 2;
       const col = Math.max(0, Math.min(8, Math.floor(light + (p.stray ? 2.6 : 0))));
       const opacity = p.stray ? 0.58 + 0.4 * wave : 0.94;
-      if (batch) {
-        batch.push(px, py, d, col, opacity);
-        if (p.sparkle && twinkle > .08) batch.push(px, py, unit * .15 * twinkle, 9, twinkle);
-        continue;
-      }
-      if (!ctx) continue;
       if (opacity !== alpha) ctx.globalAlpha = alpha = opacity;
       ctx.drawImage(atlas, col * 32, 0, 32, 32, px - d / 2, py - d / 2, d, d);
       if (p.sparkle && twinkle > 0.08) {
@@ -209,9 +270,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
         ctx.fill();
       }
     }
-    batch?.flush();
-    if (ctx) ctx.globalAlpha = 1;
-    if (!reduced) request();
+    ctx.globalAlpha = 1;
   }
 
   function move(e: PointerEvent) {
@@ -256,6 +315,11 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     }
     dragging = over = moved = false;
     button = next;
+    story = next?.closest<HTMLElement>('.lake-story') ?? null;
+    opening = story?.querySelector<HTMLElement>('.opening-copy') ?? null;
+    if (story) layout.observe(story);
+    pin = null;
+    appliedJourney = -1;
     if (button) {
       observer.observe(button);
       // Search and filter controls can move the slot without resizing it.
@@ -281,7 +345,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   }
   if (tier !== 'low' && typeof requestIdleCallback === 'function') idle = requestIdleCallback(prepareOutline);
   resize();
-  window.addEventListener('scroll', measure, { passive: true });
+  window.addEventListener('scroll', scroll, { passive: true });
   window.addEventListener('resize', resize);
   window.addEventListener('pointermove', move);
   document.addEventListener('visibilitychange', request);
@@ -292,12 +356,14 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       paused = inactive;
       const now = performance.now();
       if (id !== destination) {
-        previousJourney = -1;
+        if (batch && previousProgress >= 0) interpolate(previousProgress, previousJourney);
+        previousProgress = previousJourney = -1;
         from.set(current);
         to = shape(id);
+        batch?.setShapes(from, to);
         morphStart = destination && pose ? now : now - 1000;
         destination = id;
-        canvas.style.filter = 'hue-rotate(' + sculptures[id].hue + 'deg)';
+        canvas.style.filter = sculptures[id].hue ? 'hue-rotate(' + sculptures[id].hue + 'deg)' : 'none';
         velocity = spin = pulse = 0;
       }
       if (button !== slot) {
@@ -324,7 +390,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       if (idle) cancelIdleCallback(idle);
       batch?.dispose();
       observer.disconnect();
-      window.removeEventListener('scroll', measure);
+      window.removeEventListener('scroll', scroll);
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', move);
       document.removeEventListener('visibilitychange', request);

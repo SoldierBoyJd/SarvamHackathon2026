@@ -18,7 +18,8 @@
   padding: 0 var(--edge);
   display: grid;
   align-items: center;
-  grid-template-columns: 25% 37% 1fr auto;
+  grid-template-columns: 22% max-content 1fr auto;
+  column-gap: 2vw;
   text-shadow: 0 1px 8px #4e210a66;
   transition: background .4s, backdrop-filter .4s;
 }
@@ -36,7 +37,8 @@
   display: flex;
   align-items: center;
 }
-.room-shortcuts { gap: clamp(1rem,2.15vw,2.6rem); }
+.room-shortcuts { gap: clamp(1rem,2vw,2.5rem); white-space: nowrap; }
+.room-shortcuts a { display:inline-flex; align-items:center; gap:.3rem; }
 .room-shortcuts a, .menu-trigger { position: relative; padding: .85rem 0; }
 .menu-trigger { gap: .3rem; text-transform: uppercase; }
 .room-shortcuts :is(a,button)::after {
@@ -50,7 +52,7 @@
   transition: transform .4s var(--ease-calm);
 }
 .room-shortcuts :is(a:hover,button:hover,a[aria-current])::after { transform: scaleX(1); }
-.header-tools { justify-content: space-between; padding-right: 6vw; }
+.header-tools { justify-content: space-evenly; }
 .header-tools button {
   min-width: 38px;
   min-height: 42px;
@@ -89,7 +91,7 @@
   right: var(--edge);
   bottom: 3.5svh;
 }
-.floating-nav > :is(button, .wordmark) { display: none; }
+.floating-nav > :is(button, .wordmark, .roots-shortcut) { display: none; }
 .helper-orb {
   display: block;
   width: clamp(46px,3.75vw,64px);
@@ -220,7 +222,7 @@ html:has(.family-menu[open], .world-shell) { overflow: hidden; }
   .is-orbit a[aria-current] i, .is-orbit a:hover i { background: #fbd5b2; color: #391c0e; }
 }
 @media (max-width: 1000px) {
-  .site-header { grid-template-columns: 21% 41% 1fr auto; }
+  .site-header { grid-template-columns: auto 1fr auto auto; }
   .room-shortcuts { gap: 1rem; }
   .header-tools { padding-right: 1rem; }
 }
@@ -248,6 +250,20 @@ html:has(.family-menu[open], .world-shell) { overflow: hidden; }
     backdrop-filter: blur(18px);
   }
   .floating-nav > :is(button, .wordmark) { display: block; }
+  .floating-nav > .roots-shortcut {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:2px;
+    min-height:44px;
+    min-width:58px;
+    font-size:.66rem;
+    font-weight:600;
+    white-space:nowrap;
+    border-radius:14px;
+  }
+  .roots-shortcut[aria-current] { background:#ffe8c7; color:#4d2410; }
   .floating-nav > button { min-width: 40px; height: 40px; }
   .floating-nav .wordmark { font-size: 1.65rem; }
   .helper-orb { width: 40px; }

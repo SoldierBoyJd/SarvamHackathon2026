@@ -56,7 +56,8 @@ async function readResponses(section: Section, entry: EntryView) {
     return {
       id: row.id, author: row.author_id, at: new Date(row.created_at).toLocaleString(),
       name: typeof value.name === 'string' ? value.name : 'Family member',
-      text: typeof value.text === 'string' ? value.text : 'Unavailable on this device',
+      locked: plain === row.ciphertext,
+      text: typeof value.text === 'string' ? value.text : 'Encrypted answer',
       attending: value.attending,
       photoUrl: typeof value.photoUrl === 'string' && value.photoUrl.startsWith('data:image/jpeg;base64,') ? value.photoUrl : undefined,
       voiceUrl: typeof value.voiceUrl === 'string' && /^data:audio\/(webm|mp4|ogg);base64,/.test(value.voiceUrl) ? value.voiceUrl : undefined,
@@ -108,8 +109,9 @@ export const familyService = {
         accentColor: COLORS[idx % COLORS.length]!,
         languages: ['English'],
         bio: 'Verified family member',
-        lastActiveLabel: m.id === ctx.userId ? 'Active now' : 'Synced',
-        isOnline: m.id === ctx.userId,
+        // Live presence is supplied by FamilyGate, independently of this cached directory.
+        lastActiveLabel: '',
+        isOnline: false,
         verifiedDeviceCount: 1,
       };
     });
@@ -333,24 +335,27 @@ export const familyService = {
     else localStorage.setItem(key, await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(memory)));
   },
 
-  async getActivities(): Promise<FamilyActivity[]> {
-    if (!isLiveSession()) return MOCK_ACTIVITIES;
+  async getActivities(family?: string): Promise<FamilyActivity[]> {
+    if (family === 'demo' && !isLiveSession()) return MOCK_ACTIVITIES;
     const ctx = await ensureLiveContext();
+    if (family && family !== ctx.familyId) throw new Error('Family changed.');
     await syncFamilyKeys().catch(() => false);
     const entries = await apnaaApi.entries(ctx.familyId, 'activities');
     return Promise.all(
       entries.map(async (e) => {
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
         const replies = await readResponses('activities', e);
-        let title = 'Family Activity';
-        let prompt = plain === e.ciphertext ? 'Unavailable on this device' : plain;
+        let title = e.kind === 'daily_question' ? 'Family question' : 'Family activity';
+        let prompt = plain === e.ciphertext ? '' : plain;
         try {
           const parsed = JSON.parse(plain) as { title?: string; prompt?: string };
-          if (parsed.title) title = parsed.title;
-          if (parsed.prompt) prompt = parsed.prompt;
+          if (typeof parsed.title === 'string') title = parsed.title;
+          if (typeof parsed.prompt === 'string') prompt = parsed.prompt;
         } catch { /* fallback */ }
         return {
           id: e.id,
+          authorId: e.author_id, version: e.version, completed: !!e.completed_at,
+          locked: !prompt.trim(),
           kind: (e.kind as ActivityKind) || 'daily_question',
           title,
           prompt,
@@ -359,7 +364,7 @@ export const familyService = {
           participantIds: [e.author_id],
           responses: replies.map(r => ({
             id: r.id, memberId: r.author, memberName: r.name, relationshipLabel: r.author === ctx.userId ? 'You' : 'Family',
-            answerText: r.text, createdAt: r.at, photoUrl: r.photoUrl, voiceUrl: r.voiceUrl,
+            answerText: r.text, locked: r.locked, createdAt: r.at, photoUrl: r.photoUrl, voiceUrl: r.voiceUrl,
           })),
           userParticipated: replies.some(r => r.author === ctx.userId),
         };

@@ -50,6 +50,7 @@ try {
     if (path.endsWith('/auth/me')) return role === 'guest'
       ? route.fulfill({status:401,json:{error:'unauthorized'}}) : send({...user,families:[family]});
     if (path.endsWith('/families')) return send([family]);
+    if (path.endsWith('/sharing/homes/home/manage')) return send({links:[],requests:[],direct:[]});
     if (path.endsWith('/members')) return send([{...user,role},{id:'a',name:'Aaji',role:'member'}]);
     if (path.endsWith('/devices/current')) return send({id:'device',user_id:user.id});
     if (path.endsWith('/key-exchange')) return send({boxes:[],devices:[],existing:[]});
@@ -86,8 +87,24 @@ try {
   assert.equal(requests.filter(path => path.endsWith('/auth/me')).length,1);
   assert.equal(requests.filter(path => path.endsWith('/families')).length,0);
   assert(!requests.some(path => /\/(conversations|events|memories)$/.test(path)));
+  const rootsShortcut = page.getByRole('link',{name:'Our Roots',exact:true});
+  const verifyArtwork = async () => {
+    const art = page.locator('.room-art').last();
+    await art.locator(':scope > img').evaluate(img => img.decode());
+    const bounds = await art.evaluate(el => {
+      const image = el.querySelector('img').getBoundingClientRect();
+      const objects = el.querySelector('.room-objects').getBoundingClientRect();
+      return { left:image.left, right:image.right, width:document.documentElement.clientWidth,
+        offset:Math.abs(image.left - objects.left) + Math.abs(image.top - objects.top) };
+    });
+    assert(bounds.left <= 1 && bounds.right >= bounds.width - 1 && bounds.offset < 1,
+      page.url() + ' artwork bounds ' + JSON.stringify(bounds));
+  };
   await page.setViewportSize({width:320,height:568});
   await checkView('home-small',shortcuts);
+  await rootsShortcut.click();
+  await button('Add relative').waitFor();
+  await visit('/');
   await page.setViewportSize({width:667,height:375});
   await checkView('home-wide',shortcuts);
   await page.setViewportSize({width:1366,height:768});
@@ -106,6 +123,19 @@ try {
   await button('Close').click();
   await button('Choose someone').click();
   await page.getByRole('heading',{name:'Call Someone Directly'}).waitFor();
+  await page.setViewportSize({width:1920,height:995});
+  for (const room of ['memories','calls','family','conversations','activities','together','settings','ai-companion']) {
+    await visit('/'+room);
+    await page.locator('.room-transition > div:not(.room-loading)').first().waitFor();
+    await verifyArtwork();
+    await checkView('full-'+room,room === 'memories' ? button('Preserve a Memory') : rootsShortcut);
+  }
+  await page.setViewportSize({width:761,height:1024});
+  await checkView('roots-shortcut-tablet',rootsShortcut);
+  await rootsShortcut.click();
+  await button('Add relative').waitFor();
+  console.log('Passed full-width room art and Our Roots navigation from mobile dock and header.');
+  await page.setViewportSize({width:360,height:740});
   for (const current of ['administrator','member']) {
     role = current;
     await visit('/calls');
@@ -131,7 +161,6 @@ try {
     return route.fulfill({json:created});
   });
   await page.route('**/conversations/*/messages*', route => route.fulfill({json:{items:[],cursor:0}}));
-  await page.route('**/sharing/homes/home/manage',route=>route.fulfill({json:{links:[],requests:[],direct:[]}}));
   await visit('/family');
   await button('Message Yaksh').click();
   await page.waitForURL('**/conversations?thread=two');

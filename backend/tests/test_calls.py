@@ -9,7 +9,7 @@ from app.main import app
 
 
 @asynccontextmanager
-async def socket(path, client=None):
+async def socket(path, client=None, query=b""):
     incoming = asyncio.Queue()
     outgoing = asyncio.Queue()
     headers = [(b"origin", b"https://test")]
@@ -18,7 +18,7 @@ async def socket(path, client=None):
     scope = {
         "type": "websocket",
         "path": "/api/v1/" + path,
-        "query_string": b"",
+        "query_string": query,
         "headers": headers,
         "client": ("127.0.0.1", 80),
         "scheme": "wss",

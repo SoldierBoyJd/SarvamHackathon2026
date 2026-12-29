@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import uvicorn
+from starlette.responses import FileResponse
 from test_device import register
 
 from app import auth, calls, realtime
@@ -19,6 +20,17 @@ from app.main import app
     not os.getenv("CHROMIUM_PATH"), reason="requires CHROMIUM_PATH and frontend npm install"
 )
 async def test_browser_call(group, monkeypatch):
+    await run_browser(group, monkeypatch, "scripts/calls.integration.mjs")
+
+
+@pytest.mark.skipif(
+    not os.getenv("CHROMIUM_PATH"), reason="requires CHROMIUM_PATH and built frontend"
+)
+async def test_browser_questions(group, monkeypatch):
+    await run_browser(group, monkeypatch, "scripts/questions.integration.mjs")
+
+
+async def run_browser(group, monkeypatch, script):
     a, b, _, fid = group
     for client in (a, b):
         await register(client)
@@ -44,9 +56,17 @@ async def test_browser_call(group, monkeypatch):
             return [{"urls": "stun:127.0.0.1:3478"}]
 
         monkeypatch.setattr(calls, "ice_servers", local_only)
+        frontend = Path(__file__).resolve().parents[2] / "frontend"
+
+        async def local_app(scope, receive, send):
+            if scope["type"] == "http" and scope["path"] in {"/", "/activities", "/family"}:
+                await FileResponse(frontend / "dist/index.html")(scope, receive, send)
+            else:
+                await app(scope, receive, send)
+
         server = uvicorn.Server(
             uvicorn.Config(
-                app,
+                local_app,
                 log_level="error",
                 access_log=False,
                 lifespan="off",
@@ -60,9 +80,8 @@ async def test_browser_call(group, monkeypatch):
                     await task
                     pytest.fail("Local test server stopped")
                 await asyncio.sleep(0.05)
-            frontend = Path(__file__).resolve().parents[2] / "frontend"
             runner = await asyncio.create_subprocess_exec(
-                "node", "scripts/calls.integration.mjs", cwd=frontend, stdin=asyncio.subprocess.PIPE
+                "node", script, cwd=frontend, stdin=asyncio.subprocess.PIPE
             )
             await runner.communicate(json.dumps(setup).encode())
             assert runner.returncode == 0

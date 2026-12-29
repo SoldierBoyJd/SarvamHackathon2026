@@ -86,7 +86,7 @@
 @media (orientation: portrait) {
   .lake-stage[data-scene="home"] .lake-landscape { --art-top: 0px; }
   .lake-stage[data-scene="home"] .room-art > :is(img,canvas) { mask-image: linear-gradient(black 80%,transparent); }
-  .home-shell .lake-pin .particle-slot { top: calc(43% - var(--journey) * 23%); width: min(50vw, 24svh); }
+  .home-shell .lake-pin .particle-slot { top: 43%; --travel-y: -.23; width: min(50vw, 24svh); }
 }
 .room-objects { position: absolute; inset: 0; pointer-events: none; }
 .room-objects button {
@@ -189,17 +189,25 @@
   .room-objects button:not(:focus-visible) span { display: none; }
 }
 @media (orientation: portrait) and (min-width: 761px) {
-  .home-shell .lake-pin .particle-slot { top: calc(15% - var(--journey)*2%); width: 19svh; }
+  .home-shell .lake-pin .particle-slot { top: 15%; --travel-y: -.02; width: 19svh; }
 }
 @media (min-width: 761px) {
-  /* Keep the painted objects and their hit areas together above the room controls. */
-  .room-shell { --art-width: min(100vw, 111svh); }
-  .room-shell .lake-stage .room-art { width: var(--art-width); }
-  .room-shell .lake-stage .room-art > :is(img,canvas) {
-    mask-image: linear-gradient(transparent, black 7%, black 86%, transparent),
-      linear-gradient(to right, transparent, black 6%, black 94%, transparent);
-    mask-composite: intersect;
+  /* Keep the painting, effects and hotspots on the same full-width 16:9 plane.
+     On wide screens pan up only as far as the first interactive object allows. */
+  .room-shell {
+    --first-point: .16;
+    --art-top: max(
+      calc(var(--bar-height) + 24px - var(--art-width) * var(--first-point)),
+      min(0px, calc(55svh - var(--art-width) * var(--floor)))
+    );
   }
+  .room-shell:has([data-scene="memories"]) { --first-point: .145; --floor: .44; }
+  .room-shell:has([data-scene="conversations"]) { --first-point: .097; --floor: .45; }
+  .room-shell:has([data-scene="family"]) { --first-point: .25; }
+  .room-shell:has([data-scene="calls"]) { --first-point: .23; --floor: .47; }
+  .room-shell:has([data-scene="settings"]) { --first-point: .08; }
+  .room-shell:has([data-scene="together"]) { --first-point: .22; }
+  .room-shell:has([data-scene="ai-companion"]) { --first-point: .105; }
 }
 @media (min-width: 761px) and (orientation: landscape) {
   .room-shell .room-intro { padding-bottom: 1rem; }

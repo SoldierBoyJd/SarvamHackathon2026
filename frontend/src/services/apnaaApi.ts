@@ -285,6 +285,11 @@ export const apnaaApi = {
     section: Section,
     body: { kind: string; day: string; protocol: 'mls10'; ciphertext: string; attachment_ids?: string[] },
   ) => request<EntryView>(`families/${encodeURIComponent(familyId)}/${section}`, body),
+  editQuestion: (id: string, version: number, day: string, ciphertext: string) =>
+    request<EntryView>('activities/' + encodeURIComponent(id),
+      { version, day, kind: 'daily_question', protocol: 'mls10', ciphertext }, 'PATCH'),
+  deleteQuestion: (id: string, version: number) =>
+    request<boolean>('activities/' + encodeURIComponent(id) + '?version=' + version, undefined, 'DELETE'),
   editMemory: (id: string, body: Envelope & {version: number; kind: string; day: string; attachment_ids: string[]}) =>
     request<EntryView>('memories/' + encodeURIComponent(id), body, 'PATCH'),
   downloadMedia: (id: string) => request<UploadGrant>('media/' + encodeURIComponent(id) + '/download-authorisation', {}),

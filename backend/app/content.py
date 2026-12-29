@@ -47,6 +47,7 @@ class View(Draft):
     version: int
     completed_at: datetime | None
     has_responses: bool
+    created_at: datetime
 
 
 class Response(Envelope):
@@ -94,6 +95,7 @@ async def views(db, entries):
         View(
             id=e.id,
             author_id=e.author_id,
+            created_at=e.created_at,
             version=e.version,
             completed_at=e.completed_at,
             has_responses=e.id in answered,
@@ -160,6 +162,8 @@ async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> V
     db.add(Revision(entry_id=e.id, version=1, ciphertext=body.ciphertext))
     if roots:
         await roots_changed(db, fid, s.user_id)
+    elif section == "activities":
+        db.info["activity_update"] = fid
     return (await views(db, [e]))[0]
 
 
@@ -170,11 +174,15 @@ async def timeline(
     bound(s)
     await permit(db, fid, s.user_id)
     q = select(Entry).where(Entry.family_id == fid, Entry.section == section)
+    # Questions are a feed of posts. A user-supplied calendar date and
+    # a random UUID cannot tell which question the family asked last.
+    order = Entry.created_at if section == "activities" else Entry.day
     if before:
         e = await lookup(db, s, section, before)
         check(e.family_id == fid)
-        q = q.where(tuple_(Entry.day, Entry.id) < (e.day, e.id))
-    rows = await db.scalars(q.order_by(Entry.day.desc(), Entry.id.desc()).limit(limit))
+        cursor = e.created_at if section == "activities" else e.day
+        q = q.where(tuple_(order, Entry.id) < (cursor, e.id))
+    rows = await db.scalars(q.order_by(order.desc(), Entry.id.desc()).limit(limit))
     return await views(db, rows.all())
 
 
@@ -205,11 +213,13 @@ async def edit(section: Section, eid: UUID, body: Edit, s: Auth, db: DB) -> View
     db.add(Revision(entry_id=e.id, version=e.version, ciphertext=body.ciphertext))
     if section == "roots":
         await roots_changed(db, e.family_id, s.user_id)
+    elif section == "activities":
+        db.info["activity_update"] = e.family_id
     return (await views(db, [e]))[0]
 
 
 @router.delete("/{section}/{eid}")
-async def remove(section: Section, eid: UUID, s: Auth, db: DB) -> bool:
+async def remove(section: Section, eid: UUID, s: Auth, db: DB, version: int | None = None) -> bool:
     e = await lookup(db, s, section, eid, True)
     if e.author_id != s.user_id or (
         section == "roots" and e.kind in {"person", "connection", "theme", "binding"}
@@ -217,6 +227,9 @@ async def remove(section: Section, eid: UUID, s: Auth, db: DB) -> bool:
         await permit(db, e.family_id, s.user_id, "administrator")
     if section == "roots":
         await roots_changed(db, e.family_id, s.user_id)
+    elif section == "activities":
+        db.info["activity_update"] = e.family_id
+    check(version is None or version == e.version, 409, "stale")
     await db.execute(sql_delete(Link).where(Link.entry_id == eid))
     await db.execute(sql_delete(Revision).where(Revision.entry_id == eid))
     await db.execute(sql_delete(Answer).where(Answer.entry_id == eid))
@@ -229,6 +242,7 @@ async def complete(eid: UUID, s: Auth, db: DB) -> bool:
     e = await lookup(db, s, "activities", eid, True)
     check(e.author_id == s.user_id)
     e.completed_at = e.completed_at or now()
+    db.info["activity_update"] = e.family_id
     return True
 
 
@@ -240,6 +254,8 @@ async def respond(section: Section, eid: UUID, body: Envelope, s: Auth, db: DB) 
         await db.execute(
             sql_delete(Answer).where(Answer.entry_id == eid, Answer.author_id == s.user_id)
         )
+    if section == "activities":
+        db.info["activity_update"] = e.family_id
     a = Answer(entry_id=eid, author_id=s.user_id, ciphertext=body.ciphertext)
     db.add(a)
     await db.flush()

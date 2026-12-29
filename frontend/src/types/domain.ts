@@ -147,6 +147,10 @@ export type ActivityKind =
 
 export interface FamilyActivity {
   id: string;
+  authorId?: string;
+  version?: number;
+  locked?: boolean;
+  completed?: boolean;
   kind: ActivityKind;
   title: string;
   prompt: string;
@@ -159,6 +163,7 @@ export interface FamilyActivity {
     memberName: string;
     relationshipLabel: string;
     answerText: string;
+    locked?: boolean;
     photoUrl?: string;
     voiceUrl?: string;
     createdAt: string;

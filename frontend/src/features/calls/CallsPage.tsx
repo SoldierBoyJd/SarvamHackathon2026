@@ -172,8 +172,8 @@ export const CallsPage: React.FC = () => {
                   initials={member.initials}
                   accentColor={member.accentColor}
                   size="md"
-                  isOnline={member.isOnline}
-                  showStatus={!home}
+                  isOnline={home ? home.online?.has(member.id) : member.isOnline}
+                  showStatus={!home || !!home.online}
                 />
                 <div>
                   <p className="font-display text-xl font-medium text-[var(--room-text)]">

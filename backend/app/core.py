@@ -97,6 +97,14 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 async def transaction():
     async with sessions.begin() as db:
         yield db
+    if scope := db.info.get("disconnect"):
+        from .realtime import disconnect
+
+        disconnect(**scope)
+    if fid := db.info.get("activity_update"):
+        from .realtime import activity_changed
+
+        activity_changed(fid)
     if change := db.info.get("roots_updates"):
         from .realtime import notify
 

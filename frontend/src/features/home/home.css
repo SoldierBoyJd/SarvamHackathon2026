@@ -14,8 +14,11 @@
 .lake-pin .particle-slot {
   position: absolute;
   pointer-events: auto;
-  left: calc(42% + var(--journey) * 33%);
-  top: calc(35% + var(--journey) * 10%);
+  /* Travel is a fraction of the sticky pin, applied as a transform. */
+  left: 42%;
+  top: 35%;
+  --travel-x: .33;
+  --travel-y: .1;
   translate: -50% -50%;
   width: min(42svh,32vw);
 }
@@ -133,7 +136,9 @@
   .salutation { margin-bottom: 1.25rem; }
   .lake-pin .particle-slot {
     left: 50%;
-    top: calc(30% - var(--journey) * 10%);
+    top: 30%;
+    --travel-x: 0;
+    --travel-y: -.1;
     width: min(66vw, 36svh);
   }
   .lake-mist {
@@ -157,12 +162,12 @@
   .opening h1 { font-size: min(7vw,10svh); line-height: .86; }
   .opening h1 span { margin-left: 25vw; }
   .salutation { margin-bottom: .5rem; }
-  .lake-pin .particle-slot { left: calc(50% + var(--journey) * 23%); top: 29%; }
+  .lake-pin .particle-slot { left: 50%; top: 29%; --travel-x: .23; --travel-y: 0; }
   .question-chapter { padding-top: 3rem; }
   .question-content { width: 58%; }
 }
 @media (max-width: 760px) and (max-height: 690px) and (orientation: portrait) {
-  .lake-pin .particle-slot { top: calc(23% - var(--journey) * 5%); width: 32svh; }
+  .lake-pin .particle-slot { top: 23%; --travel-y: -.05; width: 32svh; }
   .opening h1 { font-size: min(10.6vw,9svh); }
   .opening { padding-bottom: 7.2rem; }
 }

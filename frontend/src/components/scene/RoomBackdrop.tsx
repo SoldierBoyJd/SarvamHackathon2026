@@ -88,6 +88,8 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
     const image = artwork.current!;
     const canvas = surface.current!;
     const shouldPaint = ambientClock();
+    const touch = matchMedia('(pointer: coarse)');
+    let resumeLighting = 0;
     const welcome = document.querySelector<HTMLDialogElement>('#welcome[open]');
     let renderer: ReturnType<typeof lightCourtyard> | ReturnType<typeof roomMotion>;
     let pointerX = 0, pointerY = 0, x = 0, y = 0, scroll = 0, progress = 0;
@@ -106,7 +108,10 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
       if (retiring.current) return;
       const dt = Math.min(.05, (now - last) / 1000);
       last = now;
-      elapsed += dt;
+      // While swiping, composite the last lit painting with the live camera.
+      // Pause its clock too, so water and light resume without a jump.
+      const light = painted < 0 || now >= resumeLighting;
+      if (light) elapsed += dt;
       if (!cameraInitialized || x !== pointerX || y !== pointerY || progress !== scroll) {
         const decay = Math.exp(-dt * 6);
         x = approach(x, pointerX, decay);
@@ -123,14 +128,15 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
         cameraInitialized = true;
       }
       // Keep camera easing at display speed, cap the ambient effect at 30 fps.
-      if (renderer && shouldPaint(now)) {
+      if (renderer && light && shouldPaint(now)) {
         renderer.draw(elapsed, 6*x, 4*y + 5*progress);
         if (painted < 0) canvas.style.opacity = '1';
         painted = elapsed;
       }
       frame = requestAnimationFrame(tick);
     }
-    function sync() {
+    function sync(event?: Event) {
+      if (event?.type === 'scroll' && touch.matches) resumeLighting = performance.now() + 120;
       const home = room === 'home';
       scroll = Math.min(1, Math.max(0, window.scrollY / innerHeight));
       const covered = home && (document.querySelector('.journal')?.getBoundingClientRect().top ?? 1) <= 0;

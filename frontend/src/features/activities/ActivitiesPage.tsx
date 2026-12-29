@@ -2,9 +2,11 @@ import { useFamilyHome } from '@/features/families/FamilyGate';
 import { VoiceTranslation } from '@/features/translation/VoiceTranslation';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { activityKey, questionTitle, QuestionTools, useActivities } from './questions';
+import { useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCircle2, Compass, HelpCircle, Mic, Send, Sparkles } from 'lucide-react';
-import { familyService, publishEntry, respond } from '@/services/familyService';
+import { publishEntry, respond } from '@/services/familyService';
 import { Button } from '@/components/ui/Button';
 import { useToastStore } from '@/components/feedback/Toast';
 import type { FamilyActivity } from '@/types/domain';
@@ -16,55 +18,58 @@ export const ActivitiesPage: React.FC = () => {
   const queries = useQueryClient();
   const home = useFamilyHome();
   const self = home?.user.id ?? 'member-aarav';
-  const { data: initialActivities = [] } = useQuery({
-    queryKey: ['activities'],
-    queryFn: familyService.getActivities,
-  });
-
-  const activities = initialActivities;
+  const query = useActivities();
+  const activities = query.data ?? [];
   const setActivities = (update: (items: FamilyActivity[]) => FamilyActivity[]) =>
-    queries.setQueryData<FamilyActivity[]>(['activities'], current => update(current ?? []));
-  const [activeTab, setActiveTab] = React.useState<GardenTab>('');
+    queries.setQueryData<FamilyActivity[]>(activityKey(home?.active.id), current => update(current ?? []));
+  const [params] = useSearchParams();
+  const [activeTab, setActiveTab] = React.useState<GardenTab>(() =>
+    params.has('ask') ? 'ask-grandma' : params.get('question') ?? '');
+  const [busy, setBusy] = React.useState(false);
   const [drafts, setDrafts] = React.useState<Record<string, string>>({});
   const [triviaChoice, setTriviaChoice] = React.useState<string | null>(null);
-  const [grandmaPrompt, setGrandmaPrompt] = React.useState(
-    'Aaji, what did your wedding sari look like and who helped you choose it?',
-  );
+  const [grandmaPrompt, setGrandmaPrompt] = React.useState('');
 
   async function ask() {
     const prompt = grandmaPrompt.trim();
-    if (!prompt) return;
-    const day = new Date().toISOString().slice(0, 10);
-    const title = prompt.length > 40 ? prompt.slice(0, 39) + '…' : prompt;
-    let id = crypto.randomUUID() as string;
-    if (home) {
-      try { id = (await publishEntry('activities', 'daily_question', day, { title, prompt })).id; }
-      catch { pushToast('Could not post this question.', 'warning'); return; }
-    }
-    setActivities(prev => [{ id, title, prompt, kind: 'daily_question', dueLabel: day,
-      subtitle: 'Open for family', participantIds: [self], responses: [], userParticipated: false }, ...prev]);
-    setActiveTab(id);
+    if (!prompt || busy) return;
+    const today = new Date();
+    const day = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const title = questionTitle(prompt);
+    setBusy(true);
+    try {
+      const entry = home ? await publishEntry('activities', 'daily_question', day, { title, prompt }) : null;
+      const id = entry?.id ?? crypto.randomUUID();
+      setActivities(prev => prev.some(item => item.id === id) ? prev : [{
+        id, authorId: self, version: entry?.version, title, prompt, kind: 'daily_question', dueLabel: day,
+        subtitle: 'Open for family', participantIds: [self], responses: [], userParticipated: false }, ...prev]);
+    } catch { pushToast('Could not post this question.', 'warning'); return; }
+    finally { setBusy(false); }
+    setActiveTab('');
     setGrandmaPrompt('');
     pushToast('Question added to activities.', 'success');
   }
 
   const submitResponse = async (activityId: string) => {
     const text = (drafts[activityId] ?? '').trim();
-    if (!text) return;
+    if (!text || busy) return;
+    let responseId: string = crypto.randomUUID();
     if (home) {
-      try { await respond('activities', activityId, { text }); }
+      setBusy(true);
+      try { responseId = await respond('activities', activityId, { text }); }
       catch { pushToast('Could not save your answer.', 'warning'); return; }
+      finally { setBusy(false); }
     }
     setActivities((prev) =>
       prev.map((act) =>
-        act.id === activityId
+        act.id === activityId && !act.responses.some(r => r.id === responseId)
           ? {
               ...act,
               userParticipated: true,
               responses: [
                 ...act.responses,
                 {
-                  id: `resp-${Date.now()}`,
+                  id: responseId,
                   memberId: self,
                   memberName: home?.user.name || (home ? 'You' : 'Aarav'),
                   relationshipLabel: 'You',
@@ -80,7 +85,8 @@ export const ActivitiesPage: React.FC = () => {
     pushToast('Shared with the family.', 'success');
   };
 
-  const selectedActivity = activities.find((a) => a.id === activeTab) ?? activities[0];
+  const selectedActivity = activities.find(a => a.id === activeTab)
+    ?? activities.find(a => a.kind === 'daily_question' && !a.completed) ?? activities[0];
 
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
@@ -94,7 +100,7 @@ export const ActivitiesPage: React.FC = () => {
         className="mt-6 flex flex-wrap gap-2"
       >
         {activities.map((act) => {
-          const isActive = (activeTab || activities[0]?.id) === act.id;
+          const isActive = activeTab !== 'ask-grandma' && selectedActivity?.id === act.id;
           return (
             <button
               key={act.id} data-room-action={act.id}
@@ -111,7 +117,7 @@ export const ActivitiesPage: React.FC = () => {
               {act.kind === 'daily_question' && <Sparkles className="h-3.5 w-3.5" />}
               {act.kind === 'photo_challenge' && <Camera className="h-3.5 w-3.5" />}
               {act.kind === 'trivia' && <HelpCircle className="h-3.5 w-3.5" />}
-              <span>{act.title}</span>
+              <span className="[overflow-wrap:anywhere]">{act.locked ? 'Encrypted question · ' + act.dueLabel : act.title}</span>
               {act.userParticipated && (
                 <CheckCircle2
                   className={`h-3.5 w-3.5 ${isActive ? 'text-[#244735]' : 'text-[#9FD1B9]'}`}
@@ -138,7 +144,10 @@ export const ActivitiesPage: React.FC = () => {
       </div>
 
       {/* Focused Activity Stage */}
-      {activeTab === 'ask-grandma' || !activities.length ? (
+      {query.isError && <p className="mt-4" role="alert">Couldn’t refresh questions. <button
+        className="underline" onClick={() => void query.refetch()}>Try again</button></p>}
+      {!query.data && activeTab !== 'ask-grandma' ? (query.isPending && <p role="status" className="mt-6">Loading family questions…</p>) :
+      activeTab === 'ask-grandma' || !activities.length ? (
         <section className="mt-6 rounded-[24px] border border-[#A9D1BE]/30 bg-[var(--room-panel)]/82 p-6 text-[var(--room-text)] shadow-[0_24px_60px_rgba(0,0,0,0.5)] backdrop-blur-xl sm:p-8">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3B6654]/40 px-3 py-1 text-xs font-semibold tracking-wider text-[#A9D1BE] uppercase">
             <Mic className="h-3.5 w-3.5" />
@@ -160,7 +169,7 @@ export const ActivitiesPage: React.FC = () => {
             </label>
             <textarea
               id="grandma-prompt-input"
-              rows={2}
+              rows={2} maxLength={500} placeholder="Ask something your family can answer…"
               value={grandmaPrompt}
               onChange={(e) => setGrandmaPrompt(e.target.value)}
               className="mt-2 w-full resize-none rounded-[12px] border border-[var(--room-accent)] bg-white/80 p-3 text-base text-[var(--room-ink)]"
@@ -169,7 +178,7 @@ export const ActivitiesPage: React.FC = () => {
               <Button
                 variant="sage"
                 icon={<Compass className="h-4 w-4" />}
-                onClick={ask}
+                onClick={ask} disabled={busy || !grandmaPrompt.trim()}
               >
                 Share question
               </Button>
@@ -190,9 +199,11 @@ export const ActivitiesPage: React.FC = () => {
             </div>
 
             <h2 className="font-display mt-3 text-2xl font-medium text-[var(--room-text)] sm:text-3xl">
-              {selectedActivity.prompt}
+              <span className="[overflow-wrap:anywhere]">{selectedActivity.locked ? 'Encrypted family question' : selectedActivity.prompt}</span>
             </h2>
             <p className="mt-1 text-xs text-[var(--room-muted)]/75">{selectedActivity.subtitle}</p>
+
+            <QuestionTools key={selectedActivity.id + ':' + selectedActivity.version} item={selectedActivity} />
 
             {/* Polaroid Pinboard for Photo Quest / Parchment Cards for Reflection */}
             {selectedActivity.responses.length > 0 && (
@@ -246,7 +257,7 @@ export const ActivitiesPage: React.FC = () => {
                       {resp.voiceUrl && <audio controls src={resp.voiceUrl} className="mt-3 w-full" />}
                       {resp.voiceUrl && home && <VoiceTranslation url={resp.voiceUrl} />}
                       <p className="mt-2 font-display text-xl leading-snug text-[var(--room-ink)]">
-                        “{resp.answerText}”
+                        {resp.locked ? 'Encrypted answer' : '“' + resp.answerText + '”'}
                       </p>
                     </div>
                   ),
@@ -255,7 +266,7 @@ export const ActivitiesPage: React.FC = () => {
             )}
 
             {/* Interactive Controls */}
-            {selectedActivity.kind === 'trivia' ? (
+            {selectedActivity.locked || selectedActivity.completed ? null : !home && selectedActivity.kind === 'trivia' ? (
               <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {['Pune Junction', 'Dadar Station', 'Lonavala Platform 2'].map((option) => {
                   const chosen = triviaChoice === option;
@@ -301,6 +312,7 @@ export const ActivitiesPage: React.FC = () => {
                 <Button
                   variant="primary"
                   icon={<Send className="h-4 w-4" />}
+                  disabled={busy || !drafts[selectedActivity.id]?.trim()}
                   onClick={() => submitResponse(selectedActivity.id)}
                 >
                   Participate
