@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { CalendarActions } from '@/components/CalendarActions';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
@@ -14,7 +15,7 @@ export const TogetherPage: React.FC = () => {
   const { pushToast } = useToastStore();
   const queries = useQueryClient();
   const home = useFamilyHome();
-  const self = home?.user.id ?? 'member-aarav';
+  const self = home?.user.id ?? demoSelf.id;
   const { data: initialEvents = [] } = useQuery({
     queryKey: ['together-events'],
     queryFn: familyService.getTogetherEvents,
@@ -248,6 +249,7 @@ export const TogetherPage: React.FC = () => {
                 Add to Calendar
               </Button>
             </div>
+            {home && <p className="mt-2 text-xs">Apnaa can read family calendar details and RSVPs to keep them in sync.</p>}
           </form>
         </div>
       )}

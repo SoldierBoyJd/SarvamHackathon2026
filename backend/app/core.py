@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     database_url: SecretStr
     migration_url: SecretStr | None = None
     session_secret: SecretStr = Field(min_length=32)
+    family_content_keys: SecretStr = SecretStr("")
     origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     base_url: str = "http://localhost:8000"
     redis_url: SecretStr = SecretStr("")

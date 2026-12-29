@@ -39,6 +39,8 @@ type Pose = { x: number; y: number; size: number };
 export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
 
   const tier = detectDeviceTier(true);
+  const mobile = matchMedia('(pointer: coarse), (max-width: 760px)');
+  let onPhone = mobile.matches;
   const particles = constellation(window.innerWidth < 720 ? 3200 : 5200);
   const shape = makeShapes(particles);
   const portrait = shape('family');
@@ -55,8 +57,8 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   let appliedJourney = -1, previousJourney = -1, previousProgress = -1, previousSize = 0;
   let story: HTMLElement | null = null;
   let opening: HTMLElement | null = null;
-  let pin: {x:number; y:number; dx:number; dy:number; size:number; start:number; end:number} | null = null;
-  let scrolled = false, scrollingUntil = 0, height = 0;
+  let pin: {x:number; y:number; dx:number; dy:number; size:number; height:number; start:number; end:number} | null = null;
+  let scrolled = false, scrollingUntil = 0, height = 0, surfaceRadius = 256;
   // Cache the actual in-flight position, including any interrupted morph.
   const current = new Float32Array(particles.length * 3);
   const from = current.slice();
@@ -95,6 +97,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       const style = getComputedStyle(button);
       pin = {
         x: parent.getBoundingClientRect().left + button.offsetLeft,
+        height: parent.clientHeight,
         y: button.offsetTop, size: button.getBoundingClientRect().width,
         dx: Number(style.getPropertyValue('--travel-x')) * parent.clientWidth,
         dy: Number(style.getPropertyValue('--travel-y')) * parent.clientHeight,
@@ -111,7 +114,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     if (!button) return;
     const home = destination === 'home';
     const y = window.scrollY;
-    const nextJourney = home ? smooth(y / Math.max(1, height)) : 0;
+    const nextJourney = home ? smooth(y / Math.max(1, pin?.height ?? height)) : 0;
     journey = reduced ? Number(nextJourney >= .5) : nextJourney;
     if (pin) {
       const dx = pin.dx * journey, dy = pin.dy * journey;
@@ -124,8 +127,8 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     }
     if (journey !== appliedJourney) {
       const value = String(journey);
-      opening?.style.setProperty('--journey', value);
-      mist?.style.setProperty('--journey', value);
+      if (journey <= .28 || appliedJourney <= .28) opening?.style.setProperty('--journey', value);
+      if (!onPhone) mist?.style.setProperty('--journey', value);
       appliedJourney = journey;
     }
     const size = target.size;
@@ -140,7 +143,17 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     if (!target || !target.size) return;
     // The canvas spans twice the slot width. Keep all beads and enough
     // pixels for the full spread, even on high-density screens.
-    const physical = target.size * 2 * Math.max(1.5, devicePixelRatio);
+    // The transparent margins also cost a full framebuffer clear and blend.
+    // Bound both the backing store and the composited layer on dense phones.
+    onPhone = mobile.matches;
+    const radius = onPhone ? Math.ceil(target.size) : 256;
+    if (radius !== surfaceRadius) {
+      surfaceRadius = radius;
+      canvas.style.width = canvas.style.height = 2 * radius + 'px';
+      previousSize = 0;
+    }
+    const density = onPhone ? 1.5 : Math.max(1.5, devicePixelRatio);
+    const physical = target.size * 2 * density;
     const size = Math.min(1440, Math.max(192, Math.ceil(physical / 64) * 64));
     if (canvas.width !== size) canvas.width = canvas.height = size;
   }
@@ -172,11 +185,16 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     } : target;
     const size = pose.size * (1 - scrollTilt * .18);
     if (previousPose?.x !== pose.x || previousPose.y !== pose.y || previousSize !== size) {
-      canvas.style.transform = 'translate3d(' + (pose.x - size) + 'px,' + (pose.y - size) + 'px,0) scale(' + (size / 256) + ')';
+      canvas.style.transform = 'translate3d(' + (pose.x - size) + 'px,' + (pose.y - size) + 'px,0) scale(' + (size / surfaceRadius) + ')';
       previousSize = size;
     }
-    // Even on the software fallback keep positioning at display speed.
-    if (!batch && !reduced && !dragging && now - last < 1000 / 30 - 1) {
+    // Compositor movement follows every frame. Don't run the full shader
+    // at 120 Hz on phones or redraw a finished pose just to move it.
+    const scrolling = now < scrollingUntil;
+    const rate = !batch ? 30 : onPhone ? 60 : Infinity;
+    if (!reduced && !dragging && (now - last < 1000 / rate - 1 ||
+        (onPhone && scrolling && journey === previousJourney && (pin || scrollTilt === 1) &&
+          progress === 1 && !pulse && flight === 1 && now - arrivalStart > 1300 && Math.abs(velocity) < .35))) {
       request();
       return;
     }
@@ -209,7 +227,7 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
     } else if (ctx) {
       if (progress !== previousProgress || journey !== previousJourney) interpolate(progress, journey);
       paint2d(ctx, center, cy, unit, sweep, scatter, ct, st, cp, sp,
-        !reduced && now < scrollingUntil && !dragging);
+        !reduced && scrolling && !dragging);
     }
     previousProgress = progress;
     previousJourney = journey;
@@ -301,7 +319,16 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
   const enter = () => { over = true; };
   const leave = () => { over = false; };
   const observer = new ResizeObserver(resize);
-  observer.observe(shell);
+  // The slot and story track sizing and rotation. Ignore height-only changes
+  // to the fixed viewport while Safari's address bar slides in or out.
+  let viewportWidth = 0;
+  const viewport = new ResizeObserver(([entry]) => {
+    const { width, height: nextHeight } = entry.contentRect;
+    height = nextHeight;
+    if (!onPhone || !pin || width !== viewportWidth) resize();
+    viewportWidth = width;
+  });
+  viewport.observe(shell);
   const layout = new ResizeObserver(measure);
   function attach(next: HTMLButtonElement | null) {
     if (button) {
@@ -333,20 +360,8 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       button.addEventListener('click', activate);
     }
   }
-  // Prepare one outline at a time outside navigation and scroll handlers.
-  const pending = Object.keys(sculptures) as DestinationId[];
-  let idle = 0;
-  function prepareOutline(deadline: IdleDeadline) {
-    if (!document.hidden && !paused && deadline.timeRemaining() > 7) {
-      const id = pending.shift();
-      if (id) shape(id);
-    }
-    if (pending.length && !paused && !document.hidden) idle = requestIdleCallback(prepareOutline);
-  }
-  if (tier !== 'low' && typeof requestIdleCallback === 'function') idle = requestIdleCallback(prepareOutline);
   resize();
   window.addEventListener('scroll', scroll, { passive: true });
-  window.addEventListener('resize', resize);
   window.addEventListener('pointermove', move);
   document.addEventListener('visibilitychange', request);
 
@@ -387,11 +402,10 @@ export function createScene(canvas: HTMLCanvasElement, shell: HTMLElement) {
       welcome?.removeEventListener('close', request);
       cancelAnimationFrame(frame);
       attach(null);
-      if (idle) cancelIdleCallback(idle);
       batch?.dispose();
       observer.disconnect();
+      viewport.disconnect();
       window.removeEventListener('scroll', scroll);
-      window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', move);
       document.removeEventListener('visibilitychange', request);
     },

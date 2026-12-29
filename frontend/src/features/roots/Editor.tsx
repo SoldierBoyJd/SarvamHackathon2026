@@ -9,7 +9,7 @@ import { prepare } from '@/features/memories/MemoryEditor';
 import { decorations, objects, themes } from './Courtyard';
 import { problem, relations, type Person, type Edge } from './kin';
 import { StoryTools, VoiceButton } from './StoryTools';
-import { types, saveRoot, type Leaf, type Scope, today } from './archive';
+import { types, saveRoot, sharedRoot, type Leaf, type Scope, today } from './archive';
 
 export const fields:Record<string,string> = {
   nickname:'Known as',date:'Date',year:'Year or era',place:'Place',job:'Occupation',saying:'Favourite saying',
@@ -115,6 +115,7 @@ export function Editor({item,scope,people,edges,items,close,done}:{
   return <Sheet title={theme?'Personalise our courtyard':name} close={close} busy={!!status}>
     <form onSubmit={submit}>
       <fieldset disabled={!!status} className="root-form">
+        {scope.live && sharedRoot(kind) && <p>Apnaa can read the text you save here to sync it across family devices. Attachments stay end-to-end encrypted.</p>}
         {theme?<><p>These choices are shared with your family. Pick the details that feel like home.</p>
           {options('theme','Courtyard style',Object.fromEntries(themes.map(([label],i)=>[i,label])),true)}
           {input('culture')}

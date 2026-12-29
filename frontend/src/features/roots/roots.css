@@ -124,14 +124,9 @@ body:has(.root-sheet[open]) { overflow:hidden; }
   .root-switch { margin:0; }
 }
 @media(max-width:760px) {
-  .app-shell:has(.roots) .floating-nav {
-    top:max(8px,env(safe-area-inset-top));bottom:auto;width:calc(100% - 24px);
-    background:#341e12eb;backdrop-filter:blur(12px);
-  }
-  .app-shell:has(.roots) .floating-nav[data-away]:not(:focus-within) { transform:translateY(-140%); }
   .roots { padding:0 10px calc(var(--dock-space) + 1rem); background-attachment:scroll; }
-  .root-court { padding:calc(96px + env(safe-area-inset-top)) 10px 16px; }
-  .root-garland { height:48px;top:calc(60px + env(safe-area-inset-top));width:100%; }
+  .root-court { padding:calc(56px + env(safe-area-inset-top)) 10px 16px; }
+  .root-garland { height:48px;top:env(safe-area-inset-top);width:100%; }
   .root-keepsakes { margin-top:10px; }
   .root-welcome h1 { line-height:.9; }
   .root-welcome { gap:6px; }

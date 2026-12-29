@@ -2,7 +2,7 @@
  * End-to-End Encryption (E2EE) Adapter using WebCrypto:
  * - Per-device ECDH P-256 keypair for wrapping/unwrapping family AES-256-GCM keys
  * - HKDF-SHA256 key derivation bound to familyId
- * - AES-256-GCM payload encryption for messages, memories, activities, and events
+ * - AES-256-GCM for messages, memories, private Roots records, media and legacy posts
  * Private keys and unwrapped symmetric keys never leave the client device.
  */
 import { apnaaApi, ensureLiveContext, isLiveSession } from '@/services/apnaaApi';
@@ -347,7 +347,7 @@ export const e2eeAdapter = {
       isEnabled: true,
       humanLabel: 'Private to your family',
       explanation:
-        'Messages, voice notes, and memories are end-to-end encrypted on your devices with AES-256-GCM and ECDH P-256 key exchange.',
+        'Chats, voice notes, photos, memories, family trees and personal stories use end-to-end encryption. Apnaa can read shared questions, text answers, calendar entries, recipes, traditions and courtyard settings to sync them across family devices. These are encrypted on the server.',
       safetyPhrase: getOrCreateDevicePublicIdentity().slice(0, 24),
     };
   },

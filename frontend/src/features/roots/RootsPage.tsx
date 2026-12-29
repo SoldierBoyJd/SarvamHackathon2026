@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { CalendarActions } from '@/components/CalendarActions';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -49,7 +50,7 @@ function Tile({item,open,subtitle}:{item:Leaf;open:()=>void;subtitle:string}){
 
 export default function RootsPage(){
   const home=useFamilyHome();
-  const family=home?.active.id??'demo', self=home?.user.id??'member-aarav';
+  const family=home?.active.id??'judge-demo', self=home?.user.id ?? demoSelf.id;
   const scope={family,self,live:!!home};
   const queryKey=['roots',family,self];
   const queries=useQueryClient();
@@ -79,6 +80,11 @@ export default function RootsPage(){
     let cancelled=false;
     async function load(){
       try {
+        if (!home) {
+          const names = JSON.parse(localStorage.getItem(key+':names') ?? '{}');
+          if (!cancelled) { setPref(p=>({...p,names})); ready(true); }
+          return;
+        }
         const cipher=localStorage.getItem(key+':names');
         if (cipher) {
           const names=JSON.parse(await e2eeAdapter.decryptPayloadFromStorage(cipher));
@@ -95,6 +101,10 @@ export default function RootsPage(){
     if(!namesReady||!Object.keys(pref.names).length)return;
     let cancelled=false;
     const timer=setTimeout(()=>{
+      if (!home) {
+        try { localStorage.setItem(key+':names',JSON.stringify(pref.names)); } catch { /* session only */ }
+        return;
+      }
       void e2eeAdapter.encryptPayloadForStorage(JSON.stringify(pref.names)).then(cipher=>{
         if(!cancelled)localStorage.setItem(key+':names',cipher);
       }).catch(()=>{ /* Retain the name in this session. */ });
@@ -175,7 +185,7 @@ export default function RootsPage(){
     <header className="root-court">
       <Garland style={pattern} ornaments={ornaments}/>
       <div className="root-welcome">
-        <div><p className="root-kicker">{home?.active.name??'Preview family'} · {style}</p>
+        <div><p className="root-kicker">{home?.active.name??'Kulkarni demo'} · {style}</p>
           <h1>Our <em>Roots</em></h1>
           <p>{people.size} {people.size===1?'person':'people'} · {traditions.length} {traditions.length===1?'tradition':'traditions'}
             {theme?.data.culture?' · '+theme.data.culture:''}</p></div>
@@ -197,6 +207,7 @@ export default function RootsPage(){
         <button onClick={()=>{void roots.refetch();void members.refetch();}}><RefreshCw/>Try again</button></div>:
       loading?<p role="status" className="root-message">Opening your family archive…</p>:<>
         {roots.data?.some(l=>l.locked) && <p className="root-hint">Some entries are waiting for a family key on this device.</p>}
+        {items.some(l=>l.mediaLocked) && <p className="root-hint">Some attachments need a family key. You can still read the text.</p>}
         {page==='tree'?<FamilyTree people={people} edges={edges} self={self} language={pref.language} customNames={pref.names}
           open={open} edit={change} detailed={pref.detailed} setDetailed={detailed=>update({detailed})}/>:
           <section className="root-section">

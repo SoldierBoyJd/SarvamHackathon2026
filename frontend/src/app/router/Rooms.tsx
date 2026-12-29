@@ -6,8 +6,16 @@ import { AppShell } from '@/app/layouts/AppShell';
 import { CardGridSkeleton } from '@/components/feedback/Skeleton';
 import { HomePage } from '@/features/home/HomePage';
 import type { Account } from '@/services/apnaaApi';
+import { useQueryClient } from '@tanstack/react-query';
+import { followDemo } from '@/demo/space';
+import { useToastStore } from '@/components/feedback/Toast';
 
 export default function Rooms({ member, account }: { member: boolean; account?: Account }) {
+  const queries = useQueryClient();
+  React.useEffect(() => {
+    if (!member) return followDemo(queries, () =>
+      useToastStore.getState().pushToast('Couldn’t save the demo changes on this device.', 'warning'));
+  }, [member, queries]);
   return member ? <FamilyGate account={account}><SceneRoutes /></FamilyGate> : <SceneRoutes />;
 }
 

@@ -1,4 +1,5 @@
 import type { Conversation } from '@/types/domain';
+import { demoAccount } from '@/demo/accounts';
 
 // Live traffic has a separate database. The demo queue contains plaintext.
 export interface Envelope {
@@ -70,8 +71,16 @@ export interface KeyExchangeState {
   existing: Array<{ device_id: string; key_id: string }>;
 }
 export type Section = 'events' | 'activities' | 'memories' | 'roots';
-export type EntryResponse = { id: string; author_id: string; created_at: string; ciphertext: string };
-export interface EntryView {
+export type FamilyContent = Envelope | {
+  protocol: 'family-v1';
+  shared: Record<string, unknown>;
+  ciphertext: string | null;
+};
+export type Recovery = {
+  entry_id: string; version: number; answer_id?: string; shared: Record<string, string | boolean>;
+};
+export type EntryResponse = FamilyContent & { id: string; author_id: string; created_at: string };
+export type EntryView = FamilyContent & {
   has_responses?: boolean;
   responses?: EntryResponse[];
   id: string;
@@ -80,8 +89,6 @@ export interface EntryView {
   completed_at: string | null;
   kind: string;
   day: string;
-  protocol: 'mls10';
-  ciphertext: string;
   attachment_ids: string[];
 }
 export interface CallInfo {
@@ -161,6 +168,7 @@ export async function request<T>(
   method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
   signal?: AbortSignal,
 ): Promise<T> {
+  if (demoAccount) throw new Error('This action requires a live family account.');
   const response = await fetch('/api/v1/' + path, {
     signal,
     credentials: 'include',
@@ -264,7 +272,10 @@ export const apnaaApi = {
       const last = items.at(-1);
       const page = await request<EntryView[]>(path + (last ? '&before=' + encodeURIComponent(last.id) : ''));
       const answered = page.filter(item => item.has_responses);
-      if (answered.length > 1) {
+      if (answered.length === 1 && section === 'activities') {
+        const item = answered[0]!;
+        item.responses = await apnaaApi.responses(section, item.id);
+      } else if (answered.length > 1) {
         const ids = new URLSearchParams();
         const byId = new Map<string, EntryResponse[]>();
         for (const item of answered) {
@@ -283,18 +294,20 @@ export const apnaaApi = {
   createEntry: (
     familyId: string,
     section: Section,
-    body: { kind: string; day: string; protocol: 'mls10'; ciphertext: string; attachment_ids?: string[] },
+    body: FamilyContent & { kind: string; day: string; attachment_ids?: string[] },
   ) => request<EntryView>(`families/${encodeURIComponent(familyId)}/${section}`, body),
-  editQuestion: (id: string, version: number, day: string, ciphertext: string) =>
+  editQuestion: (id: string, version: number, day: string, shared: {title:string; prompt:string}) =>
     request<EntryView>('activities/' + encodeURIComponent(id),
-      { version, day, kind: 'daily_question', protocol: 'mls10', ciphertext }, 'PATCH'),
+      { version, day, kind: 'daily_question', protocol: 'family-v1', shared }, 'PATCH'),
+  recoverQuestions: (familyId: string, items: Recovery[]) =>
+    request<number>('families/' + encodeURIComponent(familyId) + '/activities/recover', items),
   deleteQuestion: (id: string, version: number) =>
     request<boolean>('activities/' + encodeURIComponent(id) + '?version=' + version, undefined, 'DELETE'),
   editMemory: (id: string, body: Envelope & {version: number; kind: string; day: string; attachment_ids: string[]}) =>
     request<EntryView>('memories/' + encodeURIComponent(id), body, 'PATCH'),
   downloadMedia: (id: string) => request<UploadGrant>('media/' + encodeURIComponent(id) + '/download-authorisation', {}),
-  respond: (section: Section, id: string, ciphertext: string) =>
-    request<string>(section + '/' + encodeURIComponent(id) + '/responses', { protocol: 'mls10', ciphertext }),
+  respond: (section: Section, id: string, content: FamilyContent) =>
+    request<string>(section + '/' + encodeURIComponent(id) + '/responses', content),
   responses: (section: Section, id: string) =>
     allPages<EntryResponse>(
       section + '/' + encodeURIComponent(id) + '/responses'),

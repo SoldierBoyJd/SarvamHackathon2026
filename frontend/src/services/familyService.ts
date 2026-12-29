@@ -1,6 +1,9 @@
+import { encodePost, encodeReply, needsFamilyKeys, readPost, readReply } from './familyContent';
 import { EncryptedQueue } from './encryptedQueue';
 import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
-import { familyDb } from '@/offline/database/familyDb';
+import { demoSelf } from '@/demo/accounts';
+import { chat, album, demoActivities, demoEvents } from '@/demo/space';
+import { savedQuestions, saveQuestions, updateQuestions } from '@/offline/questionCopies';
 import { cacheMemoryMedia, memoryKind, readFiles } from './memoryMedia';
 import { type EntryView, type Section, apnaaApi, ensureLiveContext, isLiveSession } from './apnaaApi';
 import {
@@ -50,33 +53,40 @@ async function readResponses(section: Section, entry: EntryView) {
   if (entry.has_responses === false) return [];
   const rows = entry.responses ?? await apnaaApi.responses(section, entry.id);
   return Promise.all(rows.map(async row => {
-    const plain = await e2eeAdapter.decryptPayloadFromStorage(row.ciphertext);
-    let value: { name?: string; text?: string; photoUrl?: string; voiceUrl?: string; attending?: boolean } = {};
-    try { value = JSON.parse(plain) ?? {}; } catch { /* Different device key */ }
+    const reply = await readReply(row);
     return {
       id: row.id, author: row.author_id, at: new Date(row.created_at).toLocaleString(),
-      name: typeof value.name === 'string' ? value.name : 'Family member',
-      locked: plain === row.ciphertext,
-      text: typeof value.text === 'string' ? value.text : 'Encrypted answer',
-      attending: value.attending,
-      photoUrl: typeof value.photoUrl === 'string' && value.photoUrl.startsWith('data:image/jpeg;base64,') ? value.photoUrl : undefined,
-      voiceUrl: typeof value.voiceUrl === 'string' && /^data:audio\/(webm|mp4|ogg);base64,/.test(value.voiceUrl) ? value.voiceUrl : undefined,
+      ...reply, text: reply.text ?? 'Encrypted answer',
+      legacy: row.protocol !== 'family-v1' && !reply.locked && !!reply.text?.trim(),
     };
   }));
 }
 
 export async function publishEntry(section: Section, kind: string, day: string, value: object) {
   const ctx = await ensureLiveContext();
-  await syncFamilyKeys().catch(() => false);
-  const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify(value));
-  return apnaaApi.createEntry(ctx.familyId, section, { kind, day, protocol: 'mls10', ciphertext });
+  const content = await encodePost(section, value);
+  if (await ensureLiveContext() !== ctx) throw Error('context_changed');
+  const entry = await apnaaApi.createEntry(ctx.familyId, section, { kind, day, ...content });
+  if (section === 'activities') await updateQuestions(ctx.userId, ctx.familyId, rows => {
+    if (!rows.some(row => row.id === entry.id)) rows.unshift(entry);
+  });
+  return entry;
 }
 
 export async function respond(section: Section, id: string, value: object) {
   const ctx = await ensureLiveContext();
-  await syncFamilyKeys().catch(() => false);
-  const ciphertext = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ ...value, name: ctx.userName }));
-  return apnaaApi.respond(section, id, ciphertext);
+  const content = await encodeReply(section, value, ctx.userName);
+  if (await ensureLiveContext() !== ctx) throw Error('context_changed');
+  const replyId = await apnaaApi.respond(section, id, content);
+  if (section === 'activities') await updateQuestions(ctx.userId, ctx.familyId, rows => {
+    const row = rows.find(item => item.id === id);
+    if (!row || row.responses?.some(reply => reply.id === replyId)) return;
+    row.has_responses = true;
+    (row.responses ??= []).push({
+      id:replyId, author_id:ctx.userId, ...content, created_at:new Date().toISOString(),
+    });
+  });
+  return replyId;
 }
 
 function offlineKey(userId: string, familyId: string, id: string) {
@@ -89,7 +99,9 @@ function offlineKey(userId: string, familyId: string, id: string) {
  */
 export const familyService = {
   async getMembers(): Promise<FamilyMember[]> {
-    if (!isLiveSession()) return MOCK_MEMBERS;
+    if (!isLiveSession()) return MOCK_MEMBERS.map(m=>({
+      ...m, relationshipLabel:m.id===demoSelf.id ? 'You' : m.relationshipLabel.replace('You · ', ''),
+    })).sort((a,b)=>Number(b.id===demoSelf.id)-Number(a.id===demoSelf.id));
     const ctx = await ensureLiveContext();
     const members = await apnaaApi.members(ctx.familyId);
     return members.map((m, idx) => {
@@ -119,13 +131,28 @@ export const familyService = {
 
   async getConversations(): Promise<Conversation[]> {
     if (!isLiveSession()) {
-      const remaining = MOCK_MEMBERS.filter(member => member.id !== CURRENT_USER_ID &&
-        !MOCK_CONVERSATIONS.some(c => c.kind === 'direct' && c.participantIds.includes(member.id)));
-      return [...MOCK_CONVERSATIONS, ...remaining.map((member): Conversation => ({
-        id: 'conv-' + member.id.slice(7), kind: 'direct', title: member.preferredName,
-        participantIds: [CURRENT_USER_ID, member.id], encrypted: true, unreadCount: 0,
-        lastMessageAt: '', lastMessagePreview: 'Start a conversation', lastMessageState: 'delivered',
-      }))];
+      const groups = MOCK_CONVERSATIONS.filter(c=>c.kind!=='direct' && c.participantIds.includes(CURRENT_USER_ID))
+        .map(c=>({...c, encrypted:false}));
+      const direct = MOCK_MEMBERS.filter(m=>m.id!==CURRENT_USER_ID).map((member):Conversation=>{
+        const pair = [CURRENT_USER_ID,member.id];
+        const sample = MOCK_CONVERSATIONS.find(c=>c.kind==='direct' && pair.every(id=>c.participantIds.includes(id)));
+        const contact = pair.find(id=>id!=='member-aarav')!;
+        return {
+          id:sample?.id ?? (pair.includes('member-aarav') ? 'conv-'+contact.slice(7) : pair.sort().join('-')),
+          kind:'direct', title:member.preferredName, participantIds:pair, encrypted:false,
+          unreadCount:sample?.unreadCount ?? 0, lastMessageAt:sample?.lastMessageAt ?? '',
+          lastMessagePreview:sample?.lastMessagePreview ?? 'Start a conversation',lastMessageState:'delivered',
+        };
+      });
+      const list = [...groups,...direct];
+      for (const message of await chat.toArray()) {
+        const room = list.find(c=>c.id===message.conversationId);
+        if (room) {
+          room.lastMessagePreview = message.senderName+' · '+message.text;
+          room.lastMessageAt = message.createdAt;
+        }
+      }
+      return list;
     }
     const ctx = await ensureLiveContext();
     const [chats, members] = await Promise.all([apnaaApi.conversations(ctx.familyId), apnaaApi.members(ctx.familyId)]);
@@ -151,7 +178,7 @@ export const familyService = {
   async getMessageHistory(conversationId: string, previous?: MessageHistory,
     knownMembers?: Pick<FamilyMember, 'id' | 'name'>[]): Promise<MessageHistory> {
     if (!isLiveSession()) {
-      const localMessages = await familyDb.messages
+      const localMessages = await chat
         .where('conversationId')
         .equals(conversationId)
         .toArray();
@@ -253,13 +280,13 @@ export const familyService = {
 
   async saveLocalMessage(message: ChatMessage): Promise<void> {
     if (!isLiveSession()) {
-      await familyDb.messages.put(message);
+      await chat.put(message);
     }
   },
 
   async getMemories(): Promise<MemoryItem[]> {
     if (!isLiveSession()) {
-      const local = await familyDb.offlineMemories.toArray();
+      const local = await album.toArray();
       const byId = new Map<string, MemoryItem>();
       for (const m of MOCK_MEMORIES) byId.set(m.id, m);
       for (const m of local) byId.set(m.id, m);
@@ -281,6 +308,7 @@ export const familyService = {
     }
     return Promise.all(
       entries.map(async (e) => {
+        if (e.protocol === 'family-v1') throw Error('Unexpected memory format');
         const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
         let title = 'Family Memory';
         let story = plain === e.ciphertext ? 'Unavailable on this device' : plain;
@@ -325,7 +353,7 @@ export const familyService = {
 
   async saveMemoryOffline(memory: MemoryItem): Promise<void> {
     if (!isLiveSession()) {
-      await familyDb.offlineMemories.put(memory);
+      await album.put(memory);
       return;
     }
     const ctx = await ensureLiveContext();
@@ -336,14 +364,22 @@ export const familyService = {
   },
 
   async getActivities(family?: string): Promise<FamilyActivity[]> {
-    if (family === 'demo' && !isLiveSession()) return MOCK_ACTIVITIES;
+    if (family === 'demo' && !isLiveSession()) return demoActivities(MOCK_ACTIVITIES);
     const ctx = await ensureLiveContext();
     if (family && family !== ctx.familyId) throw new Error('Family changed.');
-    await syncFamilyKeys().catch(() => false);
-    const entries = await apnaaApi.entries(ctx.familyId, 'activities');
+    let entries: EntryView[];
+    if (navigator.onLine === false) {
+      const copy = await savedQuestions(ctx.userId, ctx.familyId);
+      if (!copy) throw new Error('No questions saved on this device.');
+      entries = copy.rows;
+    } else {
+      entries = await apnaaApi.entries(ctx.familyId, 'activities');
+      if (needsFamilyKeys(entries)) await syncFamilyKeys().catch(() => false);
+      await saveQuestions(ctx.userId, ctx.familyId, entries).catch(() => {});
+    }
     return Promise.all(
       entries.map(async (e) => {
-        const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
+        const plain = await readPost(e);
         const replies = await readResponses('activities', e);
         let title = e.kind === 'daily_question' ? 'Family question' : 'Family activity';
         let prompt = plain === e.ciphertext ? '' : plain;
@@ -355,7 +391,7 @@ export const familyService = {
         return {
           id: e.id,
           authorId: e.author_id, version: e.version, completed: !!e.completed_at,
-          locked: !prompt.trim(),
+          locked: !prompt.trim(), legacy: e.protocol !== 'family-v1' && !!prompt.trim(),
           kind: (e.kind as ActivityKind) || 'daily_question',
           title,
           prompt,
@@ -364,7 +400,7 @@ export const familyService = {
           participantIds: [e.author_id],
           responses: replies.map(r => ({
             id: r.id, memberId: r.author, memberName: r.name, relationshipLabel: r.author === ctx.userId ? 'You' : 'Family',
-            answerText: r.text, locked: r.locked, createdAt: r.at, photoUrl: r.photoUrl, voiceUrl: r.voiceUrl,
+            answerText: r.text, locked: r.locked, legacy:r.legacy, mediaLocked:r.mediaLocked, createdAt: r.at, photoUrl: r.photoUrl, voiceUrl: r.voiceUrl,
           })),
           userParticipated: replies.some(r => r.author === ctx.userId),
         };
@@ -373,13 +409,13 @@ export const familyService = {
   },
 
   async getTogetherEvents(): Promise<TogetherEvent[]> {
-    if (!isLiveSession()) return MOCK_TOGETHER_EVENTS;
+    if (!isLiveSession()) return demoEvents(MOCK_TOGETHER_EVENTS);
     const ctx = await ensureLiveContext();
-    await syncFamilyKeys().catch(() => false);
     const entries = await apnaaApi.entries(ctx.familyId, 'events');
+    if (needsFamilyKeys(entries)) await syncFamilyKeys().catch(() => false);
     return Promise.all(
       entries.map(async (e) => {
-        const plain = await e2eeAdapter.decryptPayloadFromStorage(e.ciphertext);
+        const plain = await readPost(e);
         const attendance = new Set([e.author_id]);
         for (const reply of await readResponses('events', e)) {
           if (reply.attending === true) attendance.add(reply.author);

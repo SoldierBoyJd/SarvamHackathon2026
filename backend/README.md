@@ -1,6 +1,22 @@
 # Apnaa backend
 
-Python 3.14, FastAPI, SQLAlchemy 2, asyncpg and Alembic. Run commands from backend. The API and browser adapters are for development. Existing screens still use mock data. The demo crypto adapter returns plaintext. Keep real family content out until a reviewed client implementation replaces it.
+Python 3.14, FastAPI, SQLAlchemy 2, asyncpg and Alembic. Run commands from backend. The browser demo at `/demo` runs independently of this service.
+
+## Family content and deployment
+
+Before deploying the updated frontend, set **FAMILY_CONTENT_KEYS** on the backend. Generate a dedicated key once in a private terminal with the backend virtual environment active.
+
+```sh
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Save the output as a Render secret and keep a secure backup separate from database backups. Use the same value on all backend instances. Never commit this value or put it in a frontend variable. To rotate, prepend a fresh key followed by a comma and the previous keys. Keep the previous keys for previously written content and backups. Losing them can make shared records unreadable. The server rejects shared requests if it cannot encrypt or decrypt the data.
+
+Deploy the backend first, then the frontend. No new SQL migration is required for this change. The existing text columns accept both the old encrypted envelopes and the tagged server-encrypted format. Once new content has been written, keep a backend that understands both formats.
+
+* Family members can read activity text and text replies, events and RSVPs, recipes, traditions, courtyard preferences and Roots questions through the server. These fields use authenticated server-side encryption at rest. Family access checks apply to reads and writes.
+* The client retains end-to-end encryption for private messages, memories, attachments, tree details, origins, personal stories and milestones in Roots. A photo or voice reply can have a shared caption and a separate client-encrypted media payload.
+* Existing encrypted records remain available to devices with keys. To recover old activity text, its author opens Activities on a device that can read it, expands **Recover older questions and answers**, reviews the items and chooses **Recover selected text**. This adds a server-readable copy and keeps the original encrypted envelope, IDs, revision and replies. Each author controls their own text. Unreadable items are skipped. Other older encrypted items keep their original format until edited.
 
 ## Local setup
 

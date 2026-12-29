@@ -82,6 +82,10 @@ export async function rootsFlow(page, visit, button, checkView, requests) {
   await checkView('roots-desktop',button('Add relative'));
   await page.setViewportSize({width:390,height:844});
   await checkView('roots-mobile',button('Add relative'));
+  assert(await page.locator('.floating-nav').evaluate(el => {
+    const dock = el.getBoundingClientRect();
+    return dock.top > innerHeight * .75 && dock.bottom <= innerHeight;
+  }), 'Our Roots should use the shared bottom navigation');
   await click('Ask your elders');
   await click('Add question');
   await field('Your question').fill('What songs did you sing?');

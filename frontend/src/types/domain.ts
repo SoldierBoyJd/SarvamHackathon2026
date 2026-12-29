@@ -146,6 +146,7 @@ export type ActivityKind =
   | 'recipe_swap';
 
 export interface FamilyActivity {
+  legacy?: boolean;
   id: string;
   authorId?: string;
   version?: number;
@@ -163,6 +164,8 @@ export interface FamilyActivity {
     memberName: string;
     relationshipLabel: string;
     answerText: string;
+    legacy?: boolean;
+    mediaLocked?: boolean;
     locked?: boolean;
     photoUrl?: string;
     voiceUrl?: string;

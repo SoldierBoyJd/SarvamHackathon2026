@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import uvicorn
 from starlette.responses import FileResponse
+from starlette.staticfiles import StaticFiles
 from test_device import register
 
 from app import auth, calls, realtime
@@ -57,10 +58,15 @@ async def run_browser(group, monkeypatch, script):
 
         monkeypatch.setattr(calls, "ice_servers", local_only)
         frontend = Path(__file__).resolve().parents[2] / "frontend"
+        assets = StaticFiles(directory=frontend / "dist", check_dir=False)
 
         async def local_app(scope, receive, send):
             if scope["type"] == "http" and scope["path"] in {"/", "/activities", "/family"}:
                 await FileResponse(frontend / "dist/index.html")(scope, receive, send)
+            elif scope["type"] == "http" and (
+                scope["path"] in {"/sw.js", "/offline.html"} or scope["path"].startswith("/assets/")
+            ):
+                await assets(scope, receive, send)
             else:
                 await app(scope, receive, send)
 

@@ -64,18 +64,19 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
     const viewport = camera.current!;
     let travel = 0, offset = -1;
     function pan() {
-      const next = Math.min(travel, Math.max(0, window.scrollY));
+      const next = travel ? Math.min(travel, Math.max(0, window.scrollY)) : 0;
       if (offset === next) return;
       offset = next;
       art.style.translate = '-50% ' + (-offset) + 'px';
     }
     const observer = new ResizeObserver(() => {
       travel = Math.max(0, art.offsetTop + art.offsetHeight - viewport.clientHeight);
+      if (travel) window.addEventListener('scroll', pan, { passive: true });
+      else window.removeEventListener('scroll', pan);
       pan();
     });
     observer.observe(art);
     observer.observe(viewport);
-    window.addEventListener('scroll', pan, { passive: true });
     return () => {
       observer.disconnect();
       window.removeEventListener('scroll', pan);
@@ -88,8 +89,15 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
     const image = artwork.current!;
     const canvas = surface.current!;
     const shouldPaint = ambientClock();
-    const touch = matchMedia('(pointer: coarse)');
-    let resumeLighting = 0;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    let covered = false;
+    const story = room === 'home' ? document.querySelector('.lake-story') : null;
+    const visibility = story && new IntersectionObserver(([entry]) => {
+      covered = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
+      sync();
+    });
+    if (story) visibility?.observe(story);
+    let resume = 0;
     const welcome = document.querySelector<HTMLDialogElement>('#welcome[open]');
     let renderer: ReturnType<typeof lightCourtyard> | ReturnType<typeof roomMotion>;
     let pointerX = 0, pointerY = 0, x = 0, y = 0, scroll = 0, progress = 0;
@@ -108,10 +116,10 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
       if (retiring.current) return;
       const dt = Math.min(.05, (now - last) / 1000);
       last = now;
-      // While swiping, composite the last lit painting with the live camera.
-      // Pause its clock too, so water and light resume without a jump.
-      const light = painted < 0 || now >= resumeLighting;
-      if (light) elapsed += dt;
+      // Hold the entire background during a swipe on touch screens. Only
+      // the small particle layer needs to animate. Ease to the final zoom
+      // when the gesture settles, with no jump in the lighting clock.
+      elapsed += dt;
       if (!cameraInitialized || x !== pointerX || y !== pointerY || progress !== scroll) {
         const decay = Math.exp(-dt * 6);
         x = approach(x, pointerX, decay);
@@ -128,7 +136,7 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
         cameraInitialized = true;
       }
       // Keep camera easing at display speed, cap the ambient effect at 30 fps.
-      if (renderer && light && shouldPaint(now)) {
+      if (renderer && shouldPaint(now)) {
         renderer.draw(elapsed, 6*x, 4*y + 5*progress);
         if (painted < 0) canvas.style.opacity = '1';
         painted = elapsed;
@@ -136,10 +144,14 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
       frame = requestAnimationFrame(tick);
     }
     function sync(event?: Event) {
-      if (event?.type === 'scroll' && touch.matches) resumeLighting = performance.now() + 120;
-      const home = room === 'home';
+      window.clearTimeout(resume);
+      if (touch && event?.type === 'scroll' && cameraInitialized) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        resume = window.setTimeout(sync, 160);
+        return;
+      }
       scroll = Math.min(1, Math.max(0, window.scrollY / innerHeight));
-      const covered = home && (document.querySelector('.journal')?.getBoundingClientRect().top ?? 1) <= 0;
       if (document.hidden || covered || welcome?.open) {
         cancelAnimationFrame(frame);
         frame = 0;
@@ -187,7 +199,9 @@ function Painting({ room, enter, reduced, paused, current, onReady }: MotionProp
     return () => {
       cancelAnimationFrame(frame);
       cancelAnimationFrame(init);
+      window.clearTimeout(resume);
       sizing.disconnect();
+      visibility?.disconnect();
       welcome?.removeEventListener('close', sync);
       renderer?.dispose();
       canvas.style.opacity = '0';

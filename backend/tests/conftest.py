@@ -5,12 +5,14 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from cryptography.fernet import Fernet
 
 url = os.getenv("TEST_DATABASE_URL")
 os.environ.update(
     ENVIRONMENT="test",
     DATABASE_URL=url or "postgresql+asyncpg://localhost/test",
     SESSION_SECRET="t" * 40,
+    FAMILY_CONTENT_KEYS=Fernet.generate_key().decode(),
     ORIGINS='["https://test"]',
     COOKIE_SECURE="true",
 )

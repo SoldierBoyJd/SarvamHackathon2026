@@ -1,5 +1,40 @@
-self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+// Only the read-only reader and its immutable build assets are cached.
+// Never cache session, API, invitation or authenticated navigation responses.
+const readerCache = 'apnaa-question-reader-v2';
+const readerPath = '/offline.html';
+async function installReader() {
+  const response = await fetch(readerPath, {cache:'reload'});
+  if (!response.ok) return;
+  const html = await response.text();
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[\w.-]+\.(?:js|css))"/g)]
+    .map(match => match[1]);
+  if (!assets.length) return;
+  const cache = await caches.open(readerCache);
+  await cache.addAll([...new Set(assets)]);
+  // Static hosts may redirect /offline.html to /offline. A redirected
+  // response cannot be replayed for a navigation with manual redirects.
+  await cache.put(readerPath, new Response(html, {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  }));
+}
+self.addEventListener('install', event => event.waitUntil(
+  installReader().catch(() => {}).then(() => self.skipWaiting())
+));
+self.addEventListener('activate', event => event.waitUntil(Promise.all([
+  self.clients.claim(), caches.delete('apnaa-question-reader-v1'),
+])));
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/assets/') && /\.(js|css)$/.test(url.pathname)) {
+    event.respondWith(caches.match(req, {cacheName:readerCache}).then(hit => hit || fetch(req)));
+  } else if (req.mode === 'navigate' && ['/', '/activities', '/activities/', readerPath].includes(url.pathname)) {
+    event.respondWith(fetch(req).catch(async () =>
+      await caches.match(readerPath, {cacheName:readerCache}) || Response.error()));
+  }
+});
 
 const reminders = [
   ['Chai break together?', 'Call someone who always asks if you’ve eaten.', '/calls'],

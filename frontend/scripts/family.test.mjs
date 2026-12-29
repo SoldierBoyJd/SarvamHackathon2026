@@ -19,6 +19,24 @@ const api = await vite.ssrLoadModule('/src/services/apnaaApi.ts');
 const { familyService, publishEntry, respond } = await vite.ssrLoadModule('/src/services/familyService.ts');
 const kin = await vite.ssrLoadModule('/src/features/roots/kin.ts');
 const calendar = await vite.ssrLoadModule('/src/services/calendar.ts');
+const copies = await vite.ssrLoadModule('/src/offline/questionCopies.ts');
+const scope = await vite.ssrLoadModule('/src/offline/questionScope.ts');
+
+test('saved questions are scoped to the active account and family and stop at logout or expiry', async () => {
+  const user = {id:'reader', expires:new Date(Date.now()+60000).toISOString()};
+  const entry = {id:'one',ciphertext:'sealed'};
+  scope.selectQuestions(user,'home');
+  await copies.saveQuestions(user.id,'home',[entry]);
+  assert.equal(await copies.savedQuestions('other','home'),undefined);
+  assert.equal(await copies.savedQuestions(user.id,'other'),undefined);
+  assert.deepEqual((await copies.savedQuestions(user.id,'home')).rows,[entry]);
+  await copies.updateQuestions(user.id,'home',rows => rows.splice(0,1));
+  assert.deepEqual((await copies.savedQuestions(user.id,'home')).rows,[]);
+  scope.selectQuestions();
+  assert.equal(await copies.savedQuestions(user.id,'home'),undefined);
+  scope.selectQuestions({...user,expires:new Date(0).toISOString()},'home');
+  assert.equal(scope.currentQuestions(),undefined);
+});
 
 test('calendar links and files preserve civil dates, UTC times, recurrence and privacy', () => {
   const event = {id:'home', date:'2028-02-29', title:'चाय, tea;\r\nATTENDEE:x' + '🌞'.repeat(42),
@@ -210,6 +228,12 @@ test('memory notes, offline copies, answers and attendance survive a refetch', a
     });
     await publishEntry(section, kind, '2027-01-17', value);
     await respond(section, 'id', reply);
+    assert.equal(entries[0].protocol,section==='memories'?'mls10':'family-v1');
+    assert.equal(responses[0].protocol,entries[0].protocol);
+    if (section==='memories') {
+      assert(!JSON.stringify(entries).includes('Once'));
+      assert(!JSON.stringify(responses).includes('Lovely'));
+    }
     if (section === 'events') {
       const [event] = await familyService.getTogetherEvents();
       assert.equal(event.dateIso, '2027-01-17');
@@ -227,6 +251,28 @@ test('memory notes, offline copies, answers and attendance survive a refetch', a
       assert.equal(entries.length, 1);
     }
   }
+});
+
+test('shared text is independent of family keys and attached voice stays sealed', async () => {
+  const {encodeReply,readReply} = await vite.ssrLoadModule('/src/services/familyContent.ts');
+  const calls=[];
+  stub(path=>{
+    calls.push(path);
+    if (path.endsWith('/key-exchange')) return { devices:[],boxes:[],existing:[] };
+    return true;
+  });
+  const plain=await encodeReply('activities',{text:'Come for tea'},'Maya');
+  assert.equal(plain.ciphertext,null);
+  assert.equal(plain.shared.text,'Come for tea');
+  assert.deepEqual(calls,[]);
+  const voiceUrl='data:audio/webm;base64,QUJD';
+  const media=await encodeReply('activities',{text:'Listen',voiceUrl},'Maya');
+  assert(!JSON.stringify(media).includes(voiceUrl));
+  assert.equal((await readReply(media)).voiceUrl,voiceUrl);
+  const missing=await readReply({...media,ciphertext:'no-key'});
+  assert.equal(missing.text,'Listen');
+  assert.equal(missing.mediaLocked,true);
+  assert.equal(missing.locked,false);
 });
 
 test('family codes, private links and sign-in handoff preserve the exact secret', async () => {

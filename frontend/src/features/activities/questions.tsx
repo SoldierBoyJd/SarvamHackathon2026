@@ -3,10 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { useToastStore } from '@/components/feedback/Toast';
-import { e2eeAdapter, syncFamilyKeys } from '@/crypto/e2eeAdapter';
+import { syncFamilyKeys } from '@/crypto/e2eeAdapter';
 import { ApiError, apnaaApi, ensureLiveContext } from '@/services/apnaaApi';
 import { familyService } from '@/services/familyService';
+import { updateQuestions } from '@/offline/questionCopies';
 import type { FamilyActivity } from '@/types/domain';
+import { demoSelf } from '@/demo/accounts';
 
 export const questionTitle = (prompt: string) => prompt.length > 40 ? prompt.slice(0, 39) + '…' : prompt;
 export const activityKey = (family?: string) => ['activities', family ?? 'demo'] as const;
@@ -17,6 +19,8 @@ export function useActivities() {
   const query = useQuery({
     queryKey: activityKey(family),
     queryFn: () => familyService.getActivities(family ?? 'demo'),
+    networkMode: 'always',
+    refetchOnReconnect: 'always',
     staleTime: 60000,
     refetchOnWindowFocus: !!family,
     structuralSharing(previous, next) {
@@ -34,11 +38,11 @@ export function useActivities() {
       });
     },
   });
-  const locked = query.data?.find(a => a.locked || a.responses.some(r => r.locked));
+  const locked = query.data?.find(a => a.locked || a.responses.some(r => r.locked || r.mediaLocked));
   const retryId = locked && family ? [family, locked.id, locked.version, locked.responses.length].join(':') : '';
   const attempted = useRef('');
   useEffect(() => {
-    if (!retryId || attempted.current === retryId) return;
+    if (!navigator.onLine || !retryId || attempted.current === retryId) return;
     // Catch a key-box notification missed while the socket was opening.
     // Further retries are manual or driven by a new key event, never polling.
     const timer = window.setTimeout(() => {
@@ -54,7 +58,7 @@ export function QuestionTools({ item }: { item: FamilyActivity }) {
   const home = useFamilyHome();
   const queries = useQueryClient();
   const pushToast = useToastStore(s => s.pushToast);
-  const author = home ? item.authorId === home.user.id : item.participantIds.includes('member-aarav');
+  const author = item.authorId === (home?.user.id ?? demoSelf.id);
   const { data: members } = useQuery({
     queryKey: ['members'], queryFn: familyService.getMembers,
     enabled: !!home && !author && item.kind === 'daily_question',
@@ -64,7 +68,7 @@ export function QuestionTools({ item }: { item: FamilyActivity }) {
   const [mode, setMode] = useState<'edit' | 'delete'>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const needsKey = item.locked || item.responses.some(r => r.locked);
+  const needsKey = item.locked || item.responses.some(r => r.locked || r.mediaLocked);
   const key = activityKey(home?.active.id);
 
   async function retry() {
@@ -86,16 +90,25 @@ export function QuestionTools({ item }: { item: FamilyActivity }) {
       if (home) {
         if (!version) throw new Error('Missing question version');
         if (mode === 'edit') {
-          await syncFamilyKeys();
           if ((await ensureLiveContext()).familyId !== home.active.id) return;
-          const encrypted = await e2eeAdapter.encryptPayloadForStorage(JSON.stringify({ title, prompt }));
-          version = (await apnaaApi.editQuestion(item.id, version, item.dueLabel, encrypted)).version;
-        } else await apnaaApi.deleteQuestion(item.id, version);
+          const entry = await apnaaApi.editQuestion(item.id, version, item.dueLabel, { title, prompt });
+          version = entry.version;
+          await updateQuestions(home.user.id, home.active.id, rows => {
+            const row = rows.find(q => q.id === item.id);
+            if (row && row.version < entry.version) Object.assign(row, entry);
+          });
+        } else {
+          await apnaaApi.deleteQuestion(item.id, version);
+          await updateQuestions(home.user.id, home.active.id, rows => {
+            const index = rows.findIndex(q => q.id === item.id);
+            if (index >= 0) rows.splice(index, 1);
+          });
+        }
       }
       queries.setQueryData<FamilyActivity[]>(key, rows => mode === 'delete'
         ? rows?.filter(row => row.id !== item.id)
         : rows?.map(row => row.id === item.id && row.version === item.version
-          ? { ...row, title, prompt, version } : row));
+          ? { ...row, title, prompt, version, legacy:false } : row));
       setMode(undefined);
       pushToast(mode === 'edit' ? 'Question updated.' : 'Question deleted.', 'success');
     } catch (e) {
@@ -113,6 +126,7 @@ export function QuestionTools({ item }: { item: FamilyActivity }) {
         onChange={e => setDraft(e.target.value)}
         className="mt-2 block w-full rounded-xl bg-[#fff2dc] p-3 text-[#30180f]" />
     </label> : <p>Delete this question and all its answers for everyone in the family? This cannot be undone.</p>}
+    {item.legacy && mode === 'edit' && <p className="mt-2 text-sm">Saving makes the new text readable by Apnaa’s server so it can sync to every family device.</p>}
     <div className="mt-3 flex flex-wrap justify-end gap-3 text-sm">
       <button type="button" disabled={busy} onClick={() => setMode(undefined)}>Cancel</button>
       <button className="min-h-11 rounded-full bg-[#fff2dc] px-4 text-[#572711] disabled:opacity-60"
@@ -124,7 +138,9 @@ export function QuestionTools({ item }: { item: FamilyActivity }) {
 
   return <>
     {needsKey && <div className="mt-3 max-w-lg text-sm" role="status">
-      <p>Open this family on a device that can read {item.locked ? 'the question' : 'the missing answers'} to sync its keys.</p>
+      {item.locked || item.responses.some(r=>r.locked) ?
+        <p>This device needs an older key for {item.locked ? 'this question' : 'some answers'}. The author can use “Recover older questions and answers” in Activities on a device that can still read them.</p> :
+        <p>Sync family keys to open the encrypted attachments.</p>}
       <button className="inline-flex min-h-11 items-center gap-2" disabled={busy} onClick={retry}>
         <RefreshCw size={15}/>{busy ? 'Syncing…' : 'Retry sync'}
       </button>

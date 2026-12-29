@@ -5,6 +5,7 @@ import { useCallStore } from '@/features/calls/callStore';
 import { useToastStore } from '@/components/feedback/Toast';
 import { useNavigate } from 'react-router-dom';
 import { useAppPreferences } from '@/offline/queue/syncStore';
+import { selectQuestions } from '@/offline/questionScope';
 import { familyService } from '@/services/familyService';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,6 +31,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
   const navigate = useNavigate();
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
+    if (import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js', {scope:'/'}).catch(() => {});
     const openMessage = (event: MessageEvent) => {
       if (event.data?.type === 'open-reminder' && ['/','/roots','/memories','/calls','/activities','/together'].includes(event.data.path)) {
         navigate(event.data.path);
@@ -257,6 +259,7 @@ export function FamilyGate({ children, account }: { children: ReactNode; account
         else localStorage.removeItem(key);
       } catch { /* The in-memory choice is sufficient for this tab. */ }
       selectFamily(user, active?.id ?? null);
+      selectQuestions(user, active?.id);
       setActiveEncryptionFamily(active?.id ?? null);
       queries.removeQueries({ predicate: q => q.queryKey[0] !== 'requests' });
       setDirectory({ user, families, active });

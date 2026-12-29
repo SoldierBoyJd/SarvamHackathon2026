@@ -5,7 +5,10 @@ import { detectDeviceTier } from '@/world/deviceTier';
 export function fitPainting(canvas: HTMLCanvasElement, cover = false) {
   const bounds = canvas.parentElement!.getBoundingClientRect();
   const visible = Math.max(bounds.width, cover ? bounds.height * 16 / 9 : 0);
-  const pixels = visible * Math.max(1.5, devicePixelRatio);
+  // Only the animated lighting uses this surface. The original painting
+  // remains a full-resolution image underneath it.
+  const density = matchMedia('(pointer: coarse)').matches ? 1.5 : Math.max(1.5, devicePixelRatio);
+  const pixels = visible * density;
   const width = Math.min(1344, Math.max(640, Math.ceil(pixels / 64) * 64));
   if (canvas.width === width) return false;
   canvas.width = width;

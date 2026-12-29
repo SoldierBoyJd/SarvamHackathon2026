@@ -1,4 +1,33 @@
 /* Keep scrollable content and focus targets clear of the floating dock. */
+@media (pointer:coarse), (max-width:760px) {
+  /* Limit independently animated layers on high-density phone displays. */
+  .lake-stars i:nth-child(n+19) { display:none; }
+  .lake-stars i:nth-child(n+7) { animation:none; opacity:.42; }
+  /* Paint the shade once instead of compositing a second full-screen
+     gradient on every frame of the scroll. */
+  .lake-stage[data-scene="home"] .lake-mist::after { content:none; }
+  .home-shell .lake-stage[data-scene="home"] .lake-mist {
+    background:linear-gradient(#1f0e095e,transparent 24%,#4e220b57 48%,#32150797 73%,#180b07cc);
+  }
+  .lake-landscape .room-haze {
+    background:radial-gradient(ellipse at 52% 34%,#8a4624,#48210e 56%,#251209) !important;
+    filter:none;
+  }
+  .home-shell .journal {
+    background:radial-gradient(ellipse at 43% 24%,#ffb76c35,transparent 65%),
+      repeating-linear-gradient(#2c100614 0 1px,transparent 2px 7px),
+      linear-gradient(130deg,#351b12,#673822 55%,#31160e);
+  }
+  .opening-copy > :is(h1,.salutation) { will-change:opacity; }
+  .app-shell .floating-nav {
+    backdrop-filter:none;
+    background:linear-gradient(110deg,#72381ef5,#9a512bf5 75%,#a8521ff7);
+  }
+  .home-shell .response-actions .glass-link {
+    backdrop-filter:none;
+    background-color:#492312bf;
+  }
+}
 @media (max-width:760px) {
   :root {
     --dock-space: calc(5rem + max(1rem, env(safe-area-inset-bottom)));

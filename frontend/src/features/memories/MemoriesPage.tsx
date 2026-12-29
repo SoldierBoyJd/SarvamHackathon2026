@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import { ParticleSlot } from '@/components/scene/ParticleScene';
@@ -45,7 +46,7 @@ export const MemoriesPage: React.FC = () => {
   const { pushToast } = useToastStore();
   const queries = useQueryClient();
   const home = useFamilyHome();
-  const self = home?.user.id ?? 'member-aarav';
+  const self = home?.user.id ?? demoSelf.id;
   const { data: initialMemories = [], isLoading: loadingMemories } = useQuery({
     queryKey: ['memories'],
     queryFn: familyService.getMemories,
@@ -146,7 +147,7 @@ export const MemoriesPage: React.FC = () => {
                 ...m.notes,
                 {
                   id: `note-${Date.now()}`,
-                  authorName: home?.user.name || (home ? 'You' : 'Aarav'),
+                  authorName: home?.user.name || (home ? 'You' : demoSelf.name),
                   text: noteText,
                   createdAt: 'Just now',
                 },

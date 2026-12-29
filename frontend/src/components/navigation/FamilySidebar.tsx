@@ -1,3 +1,4 @@
+import { demoAccount } from '@/demo/accounts';
 import { ThemeSwitch } from './ThemeSwitch';
 export { ThemeSwitch };
 import { SignOutButton } from '@/features/auth/SignOutButton';
@@ -102,6 +103,7 @@ export function FamilySidebar({ panel, onClose, onSwitch, toggle3D, showWorld }:
               })}
             </nav>
             <div className="menu-settings">
+              {demoAccount && <a href="/demo"><Users size={17}/>Switch demo profile · {demoAccount.name}</a>}
               <button onClick={() => { toggle3D(); onClose(); }}><Box size={17} />{showWorld ? 'Return to 2D' : '3D courtyard'}</button>
               <ThemeSwitch label />
               <button onClick={() => setReduced(!reduced)}>{reduced ? <Play size={16}/> : <Pause size={16}/>}{reduced ? 'Enable motion' : 'Reduce motion'}</button>

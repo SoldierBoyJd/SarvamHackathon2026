@@ -70,6 +70,7 @@ export class MemoryUploads {
   private closed = false;
 
   async save(item: MemoryItem, familyId: string, progress: (label: string) => void) {
+    await syncFamilyKeys();
     const {ctx, files} = await this.prepare(item.files ?? [], item.authorId, familyId, progress);
     const {title, story, location, featuredMemberIds, people} = item;
     const ciphertext = await e2eeAdapter.encryptPayloadForStorage(
@@ -88,7 +89,6 @@ export class MemoryUploads {
   async prepare(drafts: MemoryFile[], user: string, familyId: string, progress: (label: string) => void) {
     const ctx = await ensureLiveContext();
     if (ctx.familyId !== familyId || ctx.userId !== user) throw new Error('context_changed');
-    await syncFamilyKeys();
     const queue = this.queue ??= new EncryptedQueue(ctx.userId, ctx.deviceId, familyId);
     const files: MemoryFile[] = [];
     for (const {blob, ...file} of drafts) {

@@ -62,12 +62,22 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
 
   useEffect(() => {
     let lastY = window.scrollY;
+    let pastHeader = lastY > 40;
+    setScrolled(pastHeader);
+    let bottom = 0;
+    const bounds = new ResizeObserver(() => {
+      bottom = document.documentElement.scrollHeight - 16;
+    });
+    bounds.observe(document.body);
     const scroll = () => {
       const y = Math.max(0, window.scrollY);
-      setScrolled(y > 40);
+      if (pastHeader !== (y > 40)) {
+        pastHeader = y > 40;
+        setScrolled(pastHeader);
+      }
       // Make space while reading. A short upward swipe brings navigation back.
       if (!dock.current || innerWidth > 760) return;
-      const atEnd = y + innerHeight >= document.documentElement.scrollHeight - 16;
+      const atEnd = y + innerHeight >= bottom;
       if (!atEnd && y > 40 && Math.abs(y - lastY) < 8) return;
       const hide = !atEnd && y > lastY && y > 80;
       if (dock.current.hasAttribute('data-away') !== hide) dock.current.toggleAttribute('data-away', hide);
@@ -81,6 +91,7 @@ export function AppShell({ nextKey, nextPath, leaving }: { nextKey: string; next
     window.addEventListener('scroll', scroll, { passive: true });
     window.addEventListener('keydown', escape);
     return () => {
+      bounds.disconnect();
       window.removeEventListener('scroll', scroll);
       window.removeEventListener('keydown', escape);
     };

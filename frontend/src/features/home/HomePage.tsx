@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { useAttachment } from '@/features/conversations/useAttachment';
 import type { FamilyActivity } from '@/types/domain';
 import { useFamilyHome } from '@/features/families/FamilyGate';
@@ -32,7 +33,7 @@ function Question({ activity, query }: { activity?: FamilyActivity; query: Retur
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const { picker, attachment, setAttachment, choose, record, recording } = useAttachment(activity?.id ?? 'today');
-  const self = home?.user.id ?? 'member-aarav';
+  const self = home?.user.id ?? demoSelf.id;
   const answer = activity?.responses.filter(r => r.memberId === self).at(-1)?.answerText;
   async function share() {
     if (!activity || activity.locked || activity.completed || busy || recording || (!draft.trim() && !attachment)) return;
@@ -52,7 +53,7 @@ function Question({ activity, query }: { activity?: FamilyActivity; query: Retur
       } else {
         queries.setQueryData<FamilyActivity[]>(activityKey(), old => old?.map(item =>
           item.id === activity?.id ? { ...item, userParticipated: true, responses: [...item.responses, {
-            id: crypto.randomUUID(), memberId: self, memberName: 'Aarav', relationshipLabel: 'You',
+            id: crypto.randomUUID(), memberId: self, memberName: demoSelf.name, relationshipLabel: 'You',
             answerText: text, photoUrl, voiceUrl, createdAt: 'Just now',
           }] } : item));
       }
@@ -65,7 +66,7 @@ function Question({ activity, query }: { activity?: FamilyActivity; query: Retur
   return (
     <section className="question-chapter" id="question" aria-labelledby="question-title">
       <div className="question-content">
-        <p className="micro chapter-tag">Latest family question</p>
+        <p className="micro chapter-tag">{home && !navigator.onLine ? 'Saved family question' : 'Latest family question'}</p>
         {!activity ? <>
           <h2 id="question-title">{query.isPending ? 'Loading your question…' :
             query.isError ? 'Couldn’t load family questions' : 'What would you like to ask your family?'}</h2>
@@ -100,6 +101,7 @@ function Question({ activity, query }: { activity?: FamilyActivity; query: Retur
           </button>
         </form> : answer && <p className="response-note">{answer}</p>}
         </>}
+        {home && (writing || attachment) && <p className="mt-2 text-sm">Apnaa can read shared text. Photos and voice notes stay end-to-end encrypted.</p>}
         <QuestionTools key={activity.id + ':' + activity.version} item={activity} />
         <Link className="micro response-link" to={'/activities?question=' + encodeURIComponent(activity.id)}>Read family answers <ArrowUpRight size={16} /></Link>
         </>}
@@ -125,7 +127,7 @@ export function HomePage() {
     return () => observer.disconnect();
   }, []);
   const { data: members = [] } = useQuery({ queryKey: ['members'], queryFn: familyService.getMembers, enabled: !home });
-  const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? 'Aarav';
+  const firstName = session.kind === 'member' ? session.name.trim().split(/\s+/)[0] : members[0]?.preferredName ?? demoSelf.name;
   const { data: conversations = [] } = useQuery({ queryKey: ['conversations'], queryFn: familyService.getConversations, enabled: nearJournal });
   const { data: memories = [] } = useQuery({ queryKey: ['memories'], queryFn: familyService.getMemories, enabled: nearJournal });
   const activityQuery = useActivities();
@@ -156,7 +158,7 @@ export function HomePage() {
           <div className="opening-copy">
             <p className="micro salutation">
               {greeting()}{firstName && ', ' + firstName}<br />
-              {home?.active.name ?? BRAND.defaultFamilyOrigin}
+              {home?.active.name ?? 'Kulkarni family · Demo'}
             </p>
             <h1 id="home-title">
               <em>Where</em>

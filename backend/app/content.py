@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query
 from pydantic import Field
@@ -9,9 +9,10 @@ from sqlalchemy import select, tuple_
 
 from .auth import Auth
 from .cache import cache_get, cache_set
-from .core import DB, check, now
-from .devices import Envelope, bound
+from .core import DB, Input, check, now
+from .devices import bound
 from .families import permit
+from .family_content import PREFIX, Content, read, store
 from .messages import Limit
 from .models import Answer, Attachment, Entry, Link, Member, Revision
 
@@ -19,8 +20,17 @@ router = APIRouter()
 Section = Literal["memories", "activities", "events", "roots"]
 kinds = {
     "roots": [
-        "profile", "person", "connection", "binding", "theme", "origin",
-        "tradition", "recipe", "question", "story", "milestone",
+        "profile",
+        "person",
+        "connection",
+        "binding",
+        "theme",
+        "origin",
+        "tradition",
+        "recipe",
+        "question",
+        "story",
+        "milestone",
     ],
     "memories": ["milestones", "voice_stories", "recipes", "everyday", "travel"],
     "activities": ["daily_question", "photo_challenge", "trivia", "recipe_swap"],
@@ -28,13 +38,13 @@ kinds = {
 }
 
 
-class Draft(Envelope):
+class Draft(Content):
     kind: str = Field(max_length=32)
     day: date
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=20)
 
 
-class Edit(Envelope):
+class Edit(Content):
     version: int = Field(ge=1)
     day: date
     kind: str = Field(max_length=32)
@@ -50,7 +60,7 @@ class View(Draft):
     created_at: datetime
 
 
-class Response(Envelope):
+class Response(Content):
     id: UUID
     author_id: UUID
     created_at: datetime
@@ -101,8 +111,7 @@ async def views(db, entries):
             has_responses=e.id in answered,
             kind=e.kind,
             day=e.day,
-            protocol="mls10",
-            ciphertext=versions[e.id],
+            **read(versions[e.id], e.family_id, e.section, e.id, e.version),
             attachment_ids=media[e.id],
         )
         for e in entries
@@ -159,7 +168,7 @@ async def create(fid: UUID, section: Section, body: Draft, db: DB, s: Auth) -> V
     db.add(e)
     await db.flush()
     db.add_all(Link(entry_id=e.id, attachment_id=i) for i in ids)
-    db.add(Revision(entry_id=e.id, version=1, ciphertext=body.ciphertext))
+    db.add(Revision(entry_id=e.id, version=1, ciphertext=store(body, e)))
     if roots:
         await roots_changed(db, fid, s.user_id)
     elif section == "activities":
@@ -210,7 +219,7 @@ async def edit(section: Section, eid: UUID, body: Edit, s: Auth, db: DB) -> View
         db.add_all(Link(entry_id=eid, attachment_id=aid) for aid in body.attachment_ids)
     e.day, e.kind = body.day, body.kind
     e.version += 1
-    db.add(Revision(entry_id=e.id, version=e.version, ciphertext=body.ciphertext))
+    db.add(Revision(entry_id=e.id, version=e.version, ciphertext=store(body, e)))
     if section == "roots":
         await roots_changed(db, e.family_id, s.user_id)
     elif section == "activities":
@@ -247,7 +256,7 @@ async def complete(eid: UUID, s: Auth, db: DB) -> bool:
 
 
 @router.post("/{section}/{eid}/responses")
-async def respond(section: Section, eid: UUID, body: Envelope, s: Auth, db: DB) -> UUID:
+async def respond(section: Section, eid: UUID, body: Content, s: Auth, db: DB) -> UUID:
     e = await lookup(db, s, section, eid, True)
     check(not e.completed_at, 409, "completed")
     if section == "events":
@@ -256,7 +265,8 @@ async def respond(section: Section, eid: UUID, body: Envelope, s: Auth, db: DB) 
         )
     if section == "activities":
         db.info["activity_update"] = e.family_id
-    a = Answer(entry_id=eid, author_id=s.user_id, ciphertext=body.ciphertext)
+    aid = uuid4()
+    a = Answer(id=aid, entry_id=eid, author_id=s.user_id, ciphertext=store(body, e, aid))
     db.add(a)
     await db.flush()
     return a.id
@@ -289,8 +299,7 @@ async def batch_responses(
             entry_id=a.entry_id,
             author_id=a.author_id,
             created_at=a.created_at,
-            protocol="mls10",
-            ciphertext=a.ciphertext,
+            **read(a.ciphertext, fid, section, a.entry_id, a.id),
         )
         for a in answers
     ]
@@ -300,7 +309,7 @@ async def batch_responses(
 async def responses(
     section: Section, eid: UUID, s: Auth, db: DB, limit: Limit = 30, offset: int = 0
 ) -> list[Response]:
-    await lookup(db, s, section, eid)
+    entry = await lookup(db, s, section, eid)
     check(offset >= 0, 422, "offset")
     answers = await db.scalars(
         select(Answer)
@@ -314,8 +323,75 @@ async def responses(
             id=a.id,
             author_id=a.author_id,
             created_at=a.created_at,
-            protocol="mls10",
-            ciphertext=a.ciphertext,
+            **read(a.ciphertext, entry.family_id, section, eid, a.id),
         )
         for a in answers
     ]
+
+
+class Recovery(Input):
+    entry_id: UUID
+    version: int = Field(ge=1)
+    answer_id: UUID | None = None
+    shared: dict = Field(min_length=1)
+
+
+@router.post("/families/{fid}/activities/recover")
+async def recover(
+    fid: UUID, body: Annotated[list[Recovery], Field(min_length=1, max_length=50)], db: DB, s: Auth
+) -> int:
+    """Copy only text reviewed by its author. Never take a key or replace the original."""
+    bound(s)
+    await permit(db, fid, s.user_id)
+    ids = {item.entry_id for item in body}
+    entries = {
+        e.id: e
+        for e in await db.scalars(
+            select(Entry)
+            .where(Entry.family_id == fid, Entry.section == "activities", Entry.id.in_(ids))
+            .order_by(Entry.id)
+            .with_for_update()
+        )
+    }
+    check(len(entries) == len(ids), 404, "not_found")
+    main = [(item.entry_id, item.version) for item in body if not item.answer_id]
+    replies = [item.answer_id for item in body if item.answer_id]
+    versions = (
+        {
+            r.entry_id: r
+            for r in await db.scalars(
+                select(Revision).where(tuple_(Revision.entry_id, Revision.version).in_(main))
+            )
+        }
+        if main
+        else {}
+    )
+    answers = (
+        {
+            a.id: a
+            for a in await db.scalars(
+                select(Answer).where(Answer.id.in_(replies), Answer.entry_id.in_(ids))
+            )
+        }
+        if replies
+        else {}
+    )
+    count = 0
+    for item in body:
+        entry = entries[item.entry_id]
+        check(entry.version == item.version, 409, "stale")
+        if item.answer_id:
+            row = answers.get(item.answer_id)
+            check(row and row.entry_id == entry.id, 404, "not_found")
+            check(row.author_id == s.user_id)
+        else:
+            check(entry.author_id == s.user_id)
+            row = versions[entry.id]
+        if row.ciphertext.startswith(PREFIX):
+            continue
+        content = Content(protocol="family-v1", shared=item.shared)
+        row.ciphertext = store(content, entry, item.answer_id, original=row.ciphertext)
+        count += 1
+    if count:
+        db.info["activity_update"] = fid
+    return count

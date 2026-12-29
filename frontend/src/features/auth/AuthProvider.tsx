@@ -1,5 +1,7 @@
+import { demoAccount, exitDemo } from '@/demo/accounts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { selectQuestions } from '@/offline/questionScope';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { createApnaaAuth } from '@/services/apnaaAuth';
 import { ApiError, apnaaApi, setLiveSessionActive, type Account } from '@/services/apnaaApi';
@@ -12,12 +14,11 @@ type Session =
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 const demoAvailable = !url && !key;
-const demoKey = 'apnaa:preview';
+const localDemo = !!demoAccount || location.pathname.replace(/\/+$/, '') === '/demo';
 const Context = createContext<{
   session: Session;
   client?: Client;
   demoAvailable: boolean;
-  enterDemo: () => void;
   logout: () => Promise<void>;
   finishRecovery: () => void;
   error: string;
@@ -31,11 +32,8 @@ export function useAuth() {
 }
 
 function initialSession(): Session {
-  if (!demoAvailable) return { kind: 'loading' };
-  try {
-    if (sessionStorage.getItem(demoKey) === 'yes') return { kind: 'demo' };
-  } catch { /* A storage-restricted tab can still preview until refresh. */ }
-  return { kind: 'guest' };
+  if (demoAccount) return {kind:'demo'};
+  return {kind:demoAvailable || localDemo ? 'guest' : 'loading'};
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -48,7 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const channel = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
-    if (demoAvailable || typeof BroadcastChannel === 'undefined') return;
+    if (demoAvailable || localDemo || typeof BroadcastChannel === 'undefined') return;
     const events = new BroadcastChannel('apnaa-session');
     channel.current = events;
     events.onmessage = () => window.dispatchEvent(new Event('apnaa:check-session'));
@@ -56,11 +54,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (demoAvailable) return;
+    if (demoAvailable || localDemo) return;
     let disposed = false;
     const callback = location.pathname === '/auth/callback';
     function fail(message: string) {
       if (disposed) return;
+      selectQuestions();
       setError(message);
       setSession({ kind: 'guest' });
     }
@@ -125,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     function expired() {
       if (disposed) return;
+      selectQuestions();
       queries.clear();
       setSession({ kind: 'guest' });
       setError('Your session expired. Please sign in again.');
@@ -163,16 +163,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session, queries]);
 
   const clearError = () => setError('');
-  function enterDemo() {
-    if (!demoAvailable) return;
-    try { sessionStorage.setItem(demoKey, 'yes'); } catch { /* memory only */ }
-    setSession({ kind: 'demo' });
-  }
   async function logout() {
     if (session.kind === 'demo') {
-      try { sessionStorage.removeItem(demoKey); } catch { /* memory only */ }
+      exitDemo();
+      return;
     } else {
       await client.current?.logout();
+      selectQuestions();
       channel.current?.postMessage('sign-out');
     }
     queries.clear();
@@ -190,7 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [session.kind, pathname, navigate]);
 
   return <Context.Provider value={{
-    session, client: client.current, demoAvailable, enterDemo, logout, error, clearError,
+    session, client: client.current, demoAvailable, logout, error, clearError,
     finishRecovery: () => {
       channel.current?.postMessage('recovery');
       setSession({ kind: 'guest' });

@@ -9,7 +9,8 @@ import type {
   TogetherEvent,
 } from '@/types/domain';
 
-export const CURRENT_USER_ID = 'member-aarav';
+import { demoSelf } from '@/demo/accounts';
+export const CURRENT_USER_ID: string = demoSelf.id;
 
 export const MOCK_MEMBERS: FamilyMember[] = [
   {
@@ -139,7 +140,7 @@ export const MOCK_CONVERSATIONS: Conversation[] = [
     unreadCount: 1,
     pinned: true,
     encrypted: true,
-    lastMessagePreview: 'Voice story · 0:48 — "Remember the rainy afternoon we..."',
+    lastMessagePreview: 'जास्वंदीची फुले · Try a Marathi translation',
     lastMessageAt: '9:15 AM',
     lastMessageState: 'delivered',
   },
@@ -151,7 +152,7 @@ export const MOCK_CONVERSATIONS: Conversation[] = [
     topic: 'London & Bengaluru catchups',
     unreadCount: 0,
     encrypted: true,
-    lastMessagePreview: 'Sent a photo of the Sunday market flowers.',
+    lastMessagePreview: 'Sent a photo of the courtyard lights.',
     lastMessageAt: 'Yesterday',
     lastMessageState: 'delivered',
   },
@@ -198,7 +199,7 @@ export const MOCK_MESSAGES: Record<string, ChatMessage[]> = {
         {
           id: 'att-1',
           type: 'photo',
-          url: 'https://images.unsplash.com/photo-1517244683847-7456b63c5969?auto=format&fit=crop&w=900&q=80',
+          url: '/images/apnaa-conversations.webp',
           caption: 'Morning tea & brass tray on the verandah',
           downloadedOffline: true,
         },
@@ -232,15 +233,6 @@ export const MOCK_MESSAGES: Record<string, ChatMessage[]> = {
       createdAt: '9:15 AM',
       deliveryState: 'delivered',
       encrypted: true,
-      attachments: [
-        {
-          id: 'att-voice-1',
-          type: 'voice',
-          durationSeconds: 48,
-          caption: 'Morning terrace walk & story about 1984 monsoon',
-          downloadedOffline: true,
-        },
-      ],
       reactions: [{ emoji: '🌺', memberId: 'member-aarav', memberName: 'Aarav' }],
     },
   ],
@@ -258,8 +250,8 @@ export const MOCK_MESSAGES: Record<string, ChatMessage[]> = {
         {
           id: 'att-2',
           type: 'photo',
-          url: 'https://images.unsplash.com/photo-1490750967868-88aa4486c946?auto=format&fit=crop&w=900&q=80',
-          caption: 'Columbia Road Flower Market',
+          url: '/images/apnaa-together.webp',
+          caption: 'Lights around the courtyard',
           downloadedOffline: false,
         },
       ],
@@ -296,10 +288,10 @@ export const MOCK_MEMORIES: MemoryItem[] = [
     featuredMemberIds: ['member-aaji', 'member-aarav', 'member-diya'],
     mediaType: 'photo_essay',
     coverImageUrl:
-      'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1200&q=80',
+      '/images/apnaa-welcome-small.webp',
     galleryUrls: [
-      'https://images.unsplash.com/photo-1511895426328-dc8714191300?auto=format&fit=crop&w=1000&q=80',
-      'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1000&q=80',
+      '/images/apnaa-welcome-small.webp',
+      '/images/apnaa-family.webp',
     ],
     savedForOffline: true,
     reactionsCount: 14,
@@ -346,7 +338,7 @@ export const MOCK_MEMORIES: MemoryItem[] = [
     featuredMemberIds: ['member-aai', 'member-diya'],
     mediaType: 'recipe',
     coverImageUrl:
-      'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=1200&q=80',
+      '/images/apnaa-ai-companion.webp',
     savedForOffline: false,
     reactionsCount: 11,
     notes: [
@@ -372,7 +364,7 @@ export const MOCK_MEMORIES: MemoryItem[] = [
     featuredMemberIds: ['member-diya', 'member-rohan'],
     mediaType: 'single_photo',
     coverImageUrl:
-      'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80',
+      '/images/violet-lake.webp',
     savedForOffline: false,
     reactionsCount: 8,
     notes: [],
@@ -391,7 +383,7 @@ export const MOCK_MEMORIES: MemoryItem[] = [
     featuredMemberIds: ['member-aarav', 'member-aai', 'member-baba', 'member-diya'],
     mediaType: 'single_photo',
     coverImageUrl:
-      'https://images.unsplash.com/photo-1529156069898-49953e39b3ac?auto=format&fit=crop&w=1200&q=80',
+      '/images/apnaa-courtyard.webp',
     savedForOffline: true,
     reactionsCount: 16,
     notes: [],
@@ -444,9 +436,9 @@ export const MOCK_ACTIVITIES: FamilyActivity[] = [
         memberId: 'member-aai',
         memberName: 'Aai',
         relationshipLabel: 'Mother',
-        answerText: 'Morning sun hitting the curry leaf plant on our balcony.',
+        answerText: 'Morning sunlight streaming into the attic.',
         photoUrl:
-          'https://images.unsplash.com/photo-1466692476868-aef1dfb1e735?auto=format&fit=crop&w=800&q=80',
+          '/images/apnaa-activities.webp',
         createdAt: 'Yesterday',
       },
     ],

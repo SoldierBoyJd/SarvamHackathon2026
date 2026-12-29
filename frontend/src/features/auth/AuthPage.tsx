@@ -195,19 +195,15 @@ function AuthForm({ page }: { page: Page }) {
   </div>;
 }
 
-export function AuthPage({ page, destination }: { page: Page; destination: string }) {
-  const { demoAvailable, enterDemo, session } = useAuth();
-  const navigate = useNavigate();
+export function AuthPage({ page }: { page: Page }) {
+  const { demoAvailable, session } = useAuth();
   return <main className="auth-layout">
     <AuthScene key={page} preview={page === 'login' || page === 'signup'}
       room={page === 'login' ? 'home' : page === 'signup' ? 'together' : 'memories'} />
     <section className="auth-panel">
       <header className="auth-tools">
         <ThemeSwitch />
-        {demoAvailable && <button type="button" className="auth-demo" onClick={() => {
-          enterDemo();
-          navigate(destination, { replace: true });
-        }}><DoorOpen size={17}/> Explore demo</button>}
+        {(page === 'login' || page === 'signup') && <a className="auth-demo" href="/demo"><DoorOpen size={17}/> Explore demo</a>}
       </header>
       {session.kind === 'loading'
         ? <div className="auth-content text-center" role="status">Opening Apnaa…</div>

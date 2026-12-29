@@ -5,20 +5,26 @@ import { chromium } from 'playwright-core';
 
 const origin = 'https://apnaa.test';
 const fallback = process.env.NO_WEBGL === '1';
+const dense = process.env.DENSE_PHONE === '1';
 const browser = await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH,
   args:fallback ? ['--disable-webgl'] : []});
 try {
-  const page = await browser.newPage({viewport:{width:390,height:844}, deviceScaleFactor:2,
+  const page = await browser.newPage({viewport:{width:390,height:844}, deviceScaleFactor:dense ? 3 : 2,
     hasTouch:true, isMobile:true, serviceWorkers:'block'});
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
-  await cdp.send('Emulation.setHardwareConcurrencyOverride',{hardwareConcurrency:2});
+  await cdp.send('Emulation.setHardwareConcurrencyOverride',{hardwareConcurrency:dense ? 6 : 2});
   await cdp.send('Performance.enable');
   const performanceMetrics = async () => Object.fromEntries(
     (await cdp.send('Performance.getMetrics')).metrics.map(({name,value}) => [name,value]));
   await page.addInitScript(() => {
     sessionStorage.setItem('apnaa:welcomed','yes');
-    window.scrollStats = {uploads:0, draws:0, beads:0};
+    window.scrollStats = {uploads:0, draws:0, beads:0, pathSamples:0};
+    const sample = SVGGeometryElement.prototype.getPointAtLength;
+    SVGGeometryElement.prototype.getPointAtLength = function(length) {
+      window.scrollStats.pathSamples++;
+      return sample.call(this,length);
+    };
     const gl = WebGL2RenderingContext.prototype;
     for (const method of ['bufferData','bufferSubData','drawArraysInstanced']) {
       const original = gl[method];
@@ -53,6 +59,10 @@ try {
   await page.goto(origin + '/');
   await page.getByRole('navigation',{name:'Family shortcuts'}).waitFor();
   await page.waitForTimeout(2000);
+  if (process.env.CPU_PROFILE) {
+    await cdp.send('Profiler.enable');
+    await cdp.send('Profiler.start');
+  }
   const before = await performanceMetrics();
   const metrics = await page.evaluate(async () => {
     const canvas = document.querySelector('.particle-layer canvas');
@@ -79,9 +89,16 @@ try {
       frames:intervals.length, longTasks:window.tasks.length, p95:Math.round(intervals.sort((a,b)=>a-b)[Math.floor(intervals.length*.95)])};
   });
   const after = await performanceMetrics();
-  console.log('Mobile 4x CPU slowdown', {...metrics, layouts:after.LayoutCount-before.LayoutCount,
+  if (process.env.CPU_PROFILE) {
+    const {profile} = await cdp.send('Profiler.stop');
+    console.log(profile.nodes.sort((a,b)=>b.hitCount-a.hitCount).slice(0,15)
+      .map(n=>[n.callFrame.functionName,n.callFrame.url.split('/').pop(),n.callFrame.lineNumber,n.hitCount]));
+  }
+  console.log('Mobile 4x CPU slowdown', {dense, fallback, ...metrics, layouts:after.LayoutCount-before.LayoutCount,
     scriptMs:Math.round(1000*(after.ScriptDuration-before.ScriptDuration))});
   assert(metrics.slot > 0 && metrics.frames > 0);
+  assert.equal(metrics.pathSamples,0,'SVG sampling must stay out of the live animation');
+  assert(metrics.particleSide <= 640, 'unexpected high-density mobile surface');
   if (!fallback) {
     assert(metrics.draws > 0 && metrics.beads >= 3200);
     assert.equal(metrics.uploads,0,'scrolling should only change shader uniforms');

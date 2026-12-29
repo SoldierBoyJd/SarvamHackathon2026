@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, Check, Film, ImagePlus, LockKeyhole, Mic, Paperclip, Square, Star, Trash2, X } from 'lucide-react';
@@ -184,7 +185,7 @@ export function MemoryEditor({ original, close, saved }: {
         coverImageUrl:list[0]?.thumbnail, featuredMemberIds:tagged,
         people:tagged.map(id => members.find(m => m.id === id)?.name ??
           original?.people?.[original.featuredMemberIds.indexOf(id)] ?? 'Family member'),
-        authorId:home?.user.id ?? 'member-aarav', authorName:home?.user.name || (home ? 'You' : 'Aarav'),
+        authorId:home?.user.id ?? demoSelf.id, authorName:home?.user.name || (home ? 'You' : demoSelf.name),
         savedForOffline:original?.savedForOffline ?? !home, notes:original?.notes ?? [],
         reactionsCount:original?.reactionsCount ?? 0,
       };

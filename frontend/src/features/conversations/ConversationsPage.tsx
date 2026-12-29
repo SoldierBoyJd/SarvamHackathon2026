@@ -32,6 +32,7 @@ import { EmptyState } from '@/components/feedback/EmptyState';
 import { ListRowsSkeleton } from '@/components/feedback/Skeleton';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { CURRENT_USER_ID } from '@/services/mockData';
+import { demoSelf } from '@/demo/accounts';
 import { useAppPreferences } from '@/offline/queue/syncStore';
 import { useCallStore } from '@/features/calls/callStore';
 import { useToastStore } from '@/components/feedback/Toast';
@@ -98,7 +99,7 @@ export const ConversationsPage: React.FC = () => {
   const home = useFamilyHome();
   const selfId = home?.user.id ?? CURRENT_USER_ID;
   const onlinePeer = (ids: string[]) => ids.some(id => id !== selfId && home?.online?.has(id));
-  const selfName = home?.user.name || (home ? 'You' : 'Aarav');
+  const selfName = home?.user.name || (home ? 'You' : demoSelf.name);
   // Never let a stale or inaccessible thread address a different recipient.
   const activeConversation = requested ? conversations.find(c => c.id === requested) : conversations[0];
   const selectedId = activeConversation?.id ?? '';
@@ -531,7 +532,7 @@ export const ConversationsPage: React.FC = () => {
             Conversations
           </h1>
           <p className="mt-0.5 text-xs text-[var(--room-muted)]/75">
-            Private, encrypted family rooms
+            {home ? 'Private, encrypted family rooms' : 'Demo chats · Saved in this browser'}
           </p>
 
           <div className="relative mt-3.5">
@@ -636,8 +637,8 @@ export const ConversationsPage: React.FC = () => {
                     )}
                   </div>
                   <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#9FD1B9]">
-                    <Lock className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{activeConversation.kind === 'direct' && onlinePeer(activeConversation.participantIds) && 'Online · '}Private to your family{activeConversation.topic ? <span className="hidden lg:inline"> · {activeConversation.topic}</span> : null}</span>
+                    {home && <Lock className="h-3 w-3 shrink-0" />}
+                    <span className="truncate">{activeConversation.kind === 'direct' && onlinePeer(activeConversation.participantIds) && 'Online · '}{home ? 'Private to your family' : 'Demo · '+demoSelf.name}{activeConversation.topic ? <span className="hidden lg:inline"> · {activeConversation.topic}</span> : null}</span>
                   </p>
                 </div>
               </div>
@@ -684,7 +685,7 @@ export const ConversationsPage: React.FC = () => {
                   <EmptyState
                     icon={<Lock className="h-5 w-5" />}
                     title="No messages yet"
-                    description="Messages here are end-to-end encrypted between your family’s devices."
+                    description={home ? 'Messages here are end-to-end encrypted between your family’s devices.' : 'Send a message and switch demo profiles to reply.'}
                   />
                 </div>
               )}

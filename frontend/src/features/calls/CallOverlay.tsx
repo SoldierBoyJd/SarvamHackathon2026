@@ -7,6 +7,21 @@ import { LiveTranslation } from '@/features/translation/LiveTranslation';
 import type { Remote } from './CallTransport';
 import './calls.css';
 
+function SampleCaptions() {
+  const lines = [
+    ['रविवारी सगळे येणार का?', 'Is everyone coming on Sunday?'],
+    ['मी पोहे बनवणार आहे.', 'I’m going to make poha.'],
+    ['तू चहा बनवशील का?', 'Will you make the tea?'],
+  ];
+  const [index, next] = useState(0);
+  const line = lines[index];
+  return <div className="call-notice">
+    <small>Sample captions · Marathi → English</small>
+    <div aria-live="polite"><p lang="mr">{line[0]}</p><strong>{line[1]}</strong></div>
+    <button className="min-h-11 underline" onClick={()=>next((index+1)%lines.length)}>Next line</button>
+  </div>;
+}
+
 function clock(seconds:number) {
   return [Math.floor(seconds / 60),seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
 }
@@ -190,7 +205,7 @@ export function CallOverlay() {
       <div><strong>{session.title}</strong>
         <small>{session.demo?'Demo · ':''}{call.video || session.mode === 'video' ?'Video':'Voice'} · {label}</small>
       </div>
-      {!mini && active && !session.demo && <button className="translate-call" aria-pressed={translation}
+      {!mini && active && <button className="translate-call" aria-pressed={translation}
         onClick={() => { configure(false); translate(!translation); }}>
         <Languages size={18}/> Translate
       </button>}
@@ -236,6 +251,7 @@ export function CallOverlay() {
           <small>If the speaker selector is unavailable, use your device’s audio controls.</small>
         </aside>}
       </section>
+      {active && session.demo && translation && <SampleCaptions/>}
       {active && !session.demo && translation && <LiveTranslation key={session.id} id={session.id}
         people={people} peers={peers} close={() => translate(false)} />}
       {call.notice && <p className="call-notice" role="status">{call.notice}</p>}

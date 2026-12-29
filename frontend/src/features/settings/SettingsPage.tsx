@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { Discovery } from '@/features/families/Invitations';
 import { apnaaApi } from '@/services/apnaaApi';
 import { FamilySwitcher, useFamilyHome } from '@/features/families/FamilyGate';
@@ -44,7 +45,9 @@ export const SettingsPage: React.FC = () => {
     queryFn: familyService.getDeviceSessions,
   });
 
-  const encryption = e2eeAdapter.getFamilyEncryptionSummary();
+  const encryption = home ? e2eeAdapter.getFamilyEncryptionSummary() : {
+    humanLabel:'Demo privacy', explanation:'Sample family edits are stored in this browser and visible to all three demo profiles. Use sample content only. You can clear it from the profile picker.', safetyPhrase:'',
+  };
 
   return (
     <div className="animate-calm-enter mx-auto max-w-4xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
@@ -55,10 +58,11 @@ export const SettingsPage: React.FC = () => {
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-lg)] border border-white/20 bg-[var(--room-panel)]/85 p-5 sm:p-6">
           <div className="min-w-0 text-[var(--room-text)]">
             <h2 className="font-display [overflow-wrap:anywhere]">
-              {session.kind === 'member' ? session.name || 'Apnaa account' : 'Demo session'}
+              {session.kind === 'member' ? session.name || 'Apnaa account' : demoSelf.full+' · Demo'}
             </h2>
             <p className="mt-1 text-sm text-[var(--room-muted)]">{home ? home.active.name : 'These rooms use sample family data.'}</p>
           </div>
+          {!home && <a className="glass-link" href="/demo">Switch demo profile</a>}
           <SignOutButton className="glass-link" />
         </section>
         <FamilySwitcher />
@@ -225,12 +229,12 @@ export const SettingsPage: React.FC = () => {
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--room-muted)]/85">
             {encryption.explanation}
           </p>
-          <p className="mt-2 font-mono-meta text-xs text-[var(--room-accent)]">
+          {home && <p className="mt-2 font-mono-meta text-xs text-[var(--room-accent)]">
             Family safety phrase: {encryption.safetyPhrase}
-          </p>
+          </p>}
 
           <h3 className="mt-6 text-xs font-semibold tracking-wider text-[var(--room-muted)]/70 uppercase">
-            Your Signed-In Devices
+            {home ? 'Your Signed-In Devices' : 'Example devices'}
           </h3>
           <div className="mt-3 divide-y divide-white/10 rounded-[var(--radius-md)] border border-white/12 bg-black/20">
             {devices.map((dev) => (

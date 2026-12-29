@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
@@ -52,7 +53,7 @@ export const CallsPage: React.FC = () => {
   });
 
   const home = useFamilyHome();
-  const selfId = home?.user.id ?? 'member-aarav';
+  const selfId = home?.user.id ?? demoSelf.id;
   const role = members.find(member => member.id === selfId)?.familyRole;
   const canInvite = home && (role === 'owner' || role === 'administrator');
   const history = useQuery({
@@ -68,7 +69,7 @@ export const CallsPage: React.FC = () => {
   return (
     <div className="animate-calm-enter mx-auto max-w-5xl px-4 py-4 sm:px-6 lg:px-10 lg:py-6">
       <RoomIntro caption="Voice & video" title={<><em>Family</em> Calls</>}
-        description="Call someone directly or gather up to six people for a family conversation.">
+        description={home ? "Call someone directly or gather up to six people for a family conversation." : "Try a simulated call. No one is contacted and your camera and microphone stay off."}>
         <div className="family-actions flex flex-wrap gap-2">
           <Button icon={<Phone size={16}/>} onClick={() => {
             directList.current?.focus({preventScroll:true});

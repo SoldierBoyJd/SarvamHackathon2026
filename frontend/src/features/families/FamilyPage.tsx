@@ -1,3 +1,4 @@
+import { demoSelf } from '@/demo/accounts';
 import { InvitationModal, InviteSomeone, JoinPanel, InvitationManager } from './Invitations';
 import { FamilySwitcher, Onboarding, useFamilyHome } from './FamilyGate';
 import { RoomIntro } from '@/components/scene/RoomIntro';
@@ -66,7 +67,7 @@ export const FamilyPage: React.FC = () => {
   const live = isLiveSession();
 
   const home = useFamilyHome();
-  const selfId = home?.user.id ?? 'member-aarav';
+  const selfId = home?.user.id ?? demoSelf.id;
   const queries = useQueryClient();
   const latestOpen = React.useRef(0);
   React.useEffect(() => () => { latestOpen.current++; }, [home?.active.id]);

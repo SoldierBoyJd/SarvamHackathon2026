@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from '@/features/auth/AuthProvider';
 import { AuthPage } from '@/features/auth/AuthPage';
 
 const Rooms = lazy(() => import('./Rooms'));
+const DemoPicker = lazy(() => import('@/demo/DemoPicker'));
 
 function CaptureInvitation() {
   const { pathname, hash } = useLocation();
@@ -40,12 +41,17 @@ function CaptureInvitation() {
 function SessionRoutes() {
   const { session } = useAuth();
   const { pathname, search, hash, state } = useLocation();
+  if (pathname.replace(/\/+$/, '') === '/demo') return <Suspense fallback={<main className="auth-loading">Opening the demo…</main>}><DemoPicker /></Suspense>;
+  if (session.kind === 'demo' && /^\/(join|login|signup|forgot-password|reset-password|check-email)(\/|$)/.test(pathname))
+    return <Navigate replace to="/demo"/>;
   if (/^\/join(?:\/[^/]+)?$/.test(pathname)) return <CaptureInvitation key={pathname + hash} />;
   const preview = pathname === '/login' || pathname === '/signup';
   if (session.kind === 'unavailable') {
     return <main className="auth-loading">
       <div className="px-6 text-center" role="alert">
         <p>We couldn’t reach Apnaa.</p>
+        <a className="auth-primary mt-4" href="/demo">Explore demo</a>
+        <a className="auth-primary mt-4" href="/offline.html">Read saved questions</a>
         <button type="button" className="auth-primary mt-4" onClick={() => location.reload()}>Try again</button>
       </div>
     </main>;
@@ -65,7 +71,7 @@ function SessionRoutes() {
   return <Routes>
     {(['login', 'signup', 'forgot-password', 'check-email', 'reset-password'] as const).map(page =>
       <Route key={page} path={'/' + page} element={session.kind === 'member'
-        ? <Navigate to={destination} replace /> : <AuthPage page={page} destination={destination} />} />)}
+        ? <Navigate to={destination} replace /> : <AuthPage page={page} />} />)}
     <Route path="/register" element={<Navigate to="/signup" replace />} />
     <Route path="/sign-in" element={<Navigate to="/login" replace />} />
     <Route path="/sign-up" element={<Navigate to="/signup" replace />} />

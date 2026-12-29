@@ -1,9 +1,11 @@
+import { demoSelf } from '@/demo/accounts';
 import { useFamilyHome } from '@/features/families/FamilyGate';
 import { VoiceTranslation } from '@/features/translation/VoiceTranslation';
 import { RoomIntro } from '@/components/scene/RoomIntro';
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { activityKey, questionTitle, QuestionTools, useActivities } from './questions';
+import { QuestionRecovery } from './QuestionRecovery';
 import { useQueryClient } from '@tanstack/react-query';
 import { Camera, CheckCircle2, Compass, HelpCircle, Mic, Send, Sparkles } from 'lucide-react';
 import { publishEntry, respond } from '@/services/familyService';
@@ -17,7 +19,7 @@ export const ActivitiesPage: React.FC = () => {
   const { pushToast } = useToastStore();
   const queries = useQueryClient();
   const home = useFamilyHome();
-  const self = home?.user.id ?? 'member-aarav';
+  const self = home?.user.id ?? demoSelf.id;
   const query = useActivities();
   const activities = query.data ?? [];
   const setActivities = (update: (items: FamilyActivity[]) => FamilyActivity[]) =>
@@ -41,7 +43,7 @@ export const ActivitiesPage: React.FC = () => {
       const entry = home ? await publishEntry('activities', 'daily_question', day, { title, prompt }) : null;
       const id = entry?.id ?? crypto.randomUUID();
       setActivities(prev => prev.some(item => item.id === id) ? prev : [{
-        id, authorId: self, version: entry?.version, title, prompt, kind: 'daily_question', dueLabel: day,
+        id, authorId: self, version: entry?.version ?? 1, title, prompt, kind: 'daily_question', dueLabel: day,
         subtitle: 'Open for family', participantIds: [self], responses: [], userParticipated: false }, ...prev]);
     } catch { pushToast('Could not post this question.', 'warning'); return; }
     finally { setBusy(false); }
@@ -71,7 +73,7 @@ export const ActivitiesPage: React.FC = () => {
                 {
                   id: responseId,
                   memberId: self,
-                  memberName: home?.user.name || (home ? 'You' : 'Aarav'),
+                  memberName: home?.user.name || (home ? 'You' : demoSelf.name),
                   relationshipLabel: 'You',
                   answerText: text,
                   createdAt: 'Just now',
@@ -144,6 +146,9 @@ export const ActivitiesPage: React.FC = () => {
       </div>
 
       {/* Focused Activity Stage */}
+      {home && <p className="mt-4 text-sm">Question and answer text syncs through Apnaa’s servers. Photos and voice notes stay end-to-end encrypted.</p>}
+      {home && navigator.onLine && <QuestionRecovery activities={activities} self={self} family={home.active.id}/>}
+      {home && !navigator.onLine && <p role="status" className="mt-4">Offline · Showing saved questions</p>}
       {query.isError && <p className="mt-4" role="alert">Couldn’t refresh questions. <button
         className="underline" onClick={() => void query.refetch()}>Try again</button></p>}
       {!query.data && activeTab !== 'ask-grandma' ? (query.isPending && <p role="status" className="mt-6">Loading family questions…</p>) :
@@ -256,6 +261,7 @@ export const ActivitiesPage: React.FC = () => {
                       {resp.photoUrl && <img src={resp.photoUrl} alt="Shared response" className="mt-3 max-h-72 rounded-lg" />}
                       {resp.voiceUrl && <audio controls src={resp.voiceUrl} className="mt-3 w-full" />}
                       {resp.voiceUrl && home && <VoiceTranslation url={resp.voiceUrl} />}
+                      {resp.mediaLocked && <p>Attachment key hasn’t synced yet.</p>}
                       <p className="mt-2 font-display text-xl leading-snug text-[var(--room-ink)]">
                         {resp.locked ? 'Encrypted answer' : '“' + resp.answerText + '”'}
                       </p>
